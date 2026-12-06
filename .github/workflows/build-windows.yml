@@ -89,7 +89,13 @@ jobs:
           & windeployqt --release --no-translations $exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
           Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
-          foreach ($folder in @('plugins', 'lua', 'locale', 'share')) {
+          $pluginsSource = Join-Path $env:VLC_DIST 'plugins'
+          $pluginsTarget = Join-Path $stage 'plugins'
+          if (-not (Test-Path $pluginsSource)) { throw 'VLC plugins source directory missing' }
+          Copy-Item $pluginsSource $pluginsTarget -Recurse -Force
+          $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
+          if ($pluginCount -lt 100) { throw "VLC plugin package looks incomplete: $pluginCount DLLs" }
+          foreach ($folder in @('lua', 'locale', 'share')) {
             $source = Join-Path $env:VLC_DIST $folder
             if (Test-Path $source) { Copy-Item $source (Join-Path $stage 'vlc') -Recurse -Force }
           }
@@ -100,7 +106,7 @@ jobs:
           Streamlink Multistream portable package
 
           Run StreamlinkMultistream.exe.
-          VLC and Streamlink runtimes are included in this folder.
+          VLC DLLs and plugins are included. Streamlink is in tools/streamlink.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
           $env:QT_QPA_PLATFORM = 'windows'
