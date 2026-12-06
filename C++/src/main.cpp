@@ -2119,8 +2119,8 @@ private:
     }
 
     static QString webCookieKey(const QNetworkCookie &cookie) {
-        return QString::fromLatin1(cookie.domain()) + QLatin1Char('|') +
-               QString::fromLatin1(cookie.path()) + QLatin1Char('|') +
+        return cookie.domain() + QLatin1Char('|') +
+               cookie.path() + QLatin1Char('|') +
                QString::fromLatin1(cookie.name());
     }
 
@@ -2129,7 +2129,7 @@ private:
         const QString host = platform == QStringLiteral("kick") ? QStringLiteral("kick.com") : QStringLiteral("twitch.tv");
         QList<QNetworkCookie> matchingCookies;
         for (const QNetworkCookie &cookie : webCookies_) {
-            QString domain = QString::fromUtf8(cookie.domain()).trimmed().toLower();
+            QString domain = cookie.domain().trimmed().toLower();
             while (domain.startsWith(QLatin1Char('.'))) domain.remove(0, 1);
             if (domain == host || domain.endsWith(QStringLiteral(".") + host)) matchingCookies.append(cookie);
         }
