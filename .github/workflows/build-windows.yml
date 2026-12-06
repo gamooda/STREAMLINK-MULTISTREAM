@@ -135,8 +135,12 @@ jobs:
             $filePath = Join-Path $stage $fileName
             if (Test-Path $filePath) { Remove-Item $filePath -Force }
           }
-          foreach ($folder in @('translations', 'generic', 'networkinformation', 'vlc')) {
-            $folderPath = Join-Path $stage $folder
+          foreach ($folderPath in @(
+            (Join-Path $stage 'translations'),
+            (Join-Path $pluginsTarget 'generic'),
+            (Join-Path $pluginsTarget 'networkinformation'),
+            (Join-Path $stage 'vlc')
+          )) {
             if (Test-Path $folderPath) { Remove-Item $folderPath -Recurse -Force }
           }
           $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
