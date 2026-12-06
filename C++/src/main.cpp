@@ -56,6 +56,7 @@
 #include <QPixmap>
 #include <QWebEnginePage>
 #include <QWebEngineView>
+#include <QPalette>
 #include <QThread>
 #include <QCryptographicHash>
 #include <QSaveFile>
@@ -595,7 +596,8 @@ private:
         updateAvatarStyle();
         if (!avatarPixmap_.isNull()) {
             const QPixmap &display = isLive_ ? avatarPixmap_ : avatarGrayscale_;
-            avatar_->setPixmap(compact_ ? display.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation) : display);
+            const int imageSize = compact_ ? 30 : 28;
+            avatar_->setPixmap(display.scaled(imageSize, imageSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
             avatar_->setText({});
         } else {
             avatar_->setPixmap({});
@@ -1929,7 +1931,8 @@ private:
         const QString ring = meta.isLive ? QStringLiteral("#22C55E") : QStringLiteral("transparent");
         infoAvatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border: 2px solid %1; border-radius: 18px; color: #efeff1; font-size: 14px; font-weight: 700;").arg(ring));
         if (!meta.avatar36.isNull()) {
-            infoAvatar_->setPixmap(meta.isLive ? meta.avatar36 : grayscalePixmap(meta.avatar36));
+            const QPixmap display = meta.isLive ? meta.avatar36 : grayscalePixmap(meta.avatar36);
+            infoAvatar_->setPixmap(display.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
             infoAvatar_->setText({});
         } else {
             infoAvatar_->setPixmap({});
@@ -2609,6 +2612,7 @@ int main(int argc, char *argv[]) {
             return result;
         }
     }
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Streamlink Multistream"));
     app.setOrganizationName(QStringLiteral("Gamoda"));
