@@ -2,7 +2,7 @@ name: Build Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/mpv-player-test]
   workflow_dispatch:
 
 permissions:
@@ -31,29 +31,20 @@ jobs:
           archives: qtbase qtsvg
           cache: true
 
-      - name: Download VLC runtime
+      - name: Download MPV runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'vlc-win64.7z'
-          $extract = Join-Path $env:RUNNER_TEMP 'vlc-package'
-          Invoke-WebRequest 'https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.24-win64.7z' -OutFile $archive
+          $archive = Join-Path $env:RUNNER_TEMP 'mpv-windows.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'mpv-package'
+          Invoke-WebRequest 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-pc-windows-msvc.zip' -OutFile $archive
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne '1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f') { throw "VLC archive checksum mismatch: $hash" }
-          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
-          if (-not (Test-Path $sevenZip)) {
-            $sevenZipCommand = Get-Command 7z.exe -ErrorAction SilentlyContinue
-            if ($sevenZipCommand) { $sevenZip = $sevenZipCommand.Source }
-          }
-          if (-not (Test-Path $sevenZip)) { throw '7-Zip extractor not found on runner' }
-          & $sevenZip x $archive "-o$extract" -y | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'VLC archive extraction failed' }
-          $libvlc = Get-ChildItem -Path $extract -Filter 'libvlc.dll' -Recurse | Select-Object -First 1
-          if (-not $libvlc) { throw 'VLC runtime libvlc.dll not found' }
-          $vlcRoot = $libvlc.Directory.FullName
-          if (-not (Test-Path (Join-Path $vlcRoot 'libvlccore.dll'))) { throw 'VLC runtime libvlccore.dll not found beside libvlc.dll' }
-          if (-not (Test-Path (Join-Path $vlcRoot 'plugins'))) { throw 'VLC plugins directory not found beside libvlc.dll' }
-          "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($hash -ne '8dd69cbab079086765fa5d873c09513b2834b85d146c1301718a757e8c0595ef') { throw "MPV archive checksum mismatch: $hash" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $mpvExe = Get-ChildItem -Path $extract -Filter 'mpv.exe' -Recurse | Select-Object -First 1
+          if (-not $mpvExe) { throw 'MPV executable not found in official archive' }
+          "MPV_DIST=$($mpvExe.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
 
       - name: Configure CMake
         shell: pwsh
@@ -82,23 +73,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:RUNNER_TEMP 'StreamlinkMultistream'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'vlc') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/mpv') | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
           $exe = Join-Path $stage 'StreamlinkMultistream.exe'
           Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
           & windeployqt --release --no-translations $exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
-          Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
-          $pluginsSource = Join-Path $env:VLC_DIST 'plugins'
-          $pluginsTarget = Join-Path $stage 'plugins'
-          if (-not (Test-Path $pluginsSource)) { throw 'VLC plugins source directory missing' }
-          Copy-Item $pluginsSource $pluginsTarget -Recurse -Force
-          $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
-          if ($pluginCount -lt 100) { throw "VLC plugin package looks incomplete: $pluginCount DLLs" }
-          foreach ($folder in @('lua', 'locale', 'share')) {
-            $source = Join-Path $env:VLC_DIST $folder
-            if (Test-Path $source) { Copy-Item $source (Join-Path $stage 'vlc') -Recurse -Force }
-          }
+          Copy-Item (Join-Path $env:MPV_DIST '*') (Join-Path $stage 'tools/mpv') -Recurse -Force
+          $mpvExe = Join-Path $stage 'tools/mpv/mpv.exe'
+          if (-not (Test-Path $mpvExe)) { throw 'MPV executable was not copied into the package' }
+          $mpvFiles = (Get-ChildItem -Path (Join-Path $stage 'tools/mpv') -File -Recurse).Count
+          if ($mpvFiles -lt 5) { throw "MPV runtime package looks incomplete: $mpvFiles files" }
           Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
           $streamlinkRoot = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Directory | Select-Object -First 1
           if (-not $streamlinkRoot) { throw 'Packaged Streamlink runtime directory missing' }
@@ -115,16 +100,16 @@ jobs:
           Streamlink Multistream portable package
 
           Run StreamlinkMultistream.exe.
-          VLC DLLs and plugins are included. Streamlink is in tools/streamlink. The optional standalone FFmpeg executable is omitted because this app resolves direct Twitch/Kick stream URLs for VLC playback.
+          MPV and Streamlink runtimes are included in tools. The optional standalone FFmpeg executable is omitted because this app resolves direct Twitch/Kick stream URLs for playback.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
           $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
           $smokeExitCode = $smokeProcess.ExitCode
-          if ($smokeExitCode -ne 0) { throw "VLC smoke test failed: $smokeExitCode" }
+          if ($smokeExitCode -ne 0) { throw "MPV smoke test failed: $smokeExitCode" }
           $startupLog = Join-Path $stage 'streamlink-multistream.log'
-          if (-not (Test-Path $startupLog)) { throw 'VLC smoke-test log was not created' }
+          if (-not (Test-Path $startupLog)) { throw 'MPV smoke-test log was not created' }
           $startupText = Get-Content $startupLog -Raw
-          if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
+          if ($startupText -notmatch 'MPV initialized successfully') { throw "MPV did not initialize successfully: $startupText" }
           Write-Host $startupText
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
