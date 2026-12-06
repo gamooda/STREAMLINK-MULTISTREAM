@@ -59,6 +59,7 @@
 #include <memory>
 #include <cstdlib>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <QEnterEvent>
 #include <windows.h>
@@ -2044,9 +2045,19 @@ int runVlcSmokeTest() {
     }
     const QString logPath = QDir(appDir).filePath(QStringLiteral("streamlink-multistream.log"));
     auto log = [&logPath](const QString &message) {
-        QFile file(logPath);
-        if (file.open(QIODevice::WriteOnly | QIODevice::Append)) file.write((message + QLatin1Char('\n')).toUtf8());
+        const QByteArray bytes = (message + QLatin1Char('\n')).toUtf8();
+        const std::wstring nativePath = QDir::toNativeSeparators(logPath).toStdWString();
+        HANDLE handle = CreateFileW(nativePath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            std::fprintf(stderr, "Smoke log CreateFileW failed: %lu, path=%s\n", GetLastError(), bytes.constData());
+            return;
+        }
+        DWORD written = 0;
+        WriteFile(handle, bytes.constData(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+        CloseHandle(handle);
+        std::fprintf(stderr, "%s", bytes.constData());
     };
+    std::fprintf(stderr, "Smoke-test entered. App directory: %s\n", appDir.toUtf8().constData());
     log(QStringLiteral("Smoke-test app directory: %1").arg(appDir));
     log(QStringLiteral("Smoke-test VLC plugin directory: %1").arg(pluginPath));
     if (!QDir(pluginPath).exists()) {
@@ -2086,8 +2097,11 @@ int runVlcSmokeTest() {
 int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
         if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--smoke-test")) {
+            std::fprintf(stderr, "Smoke-test argument detected.\n");
             QCoreApplication app(argc, argv);
-            return streamlinkapp::runVlcSmokeTest();
+            const int result = streamlinkapp::runVlcSmokeTest();
+            std::fprintf(stderr, "Smoke-test result: %d\n", result);
+            return result;
         }
     }
     QApplication app(argc, argv);
