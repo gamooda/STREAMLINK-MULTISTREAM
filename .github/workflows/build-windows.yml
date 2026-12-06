@@ -109,7 +109,6 @@ jobs:
           VLC DLLs and plugins are included. Streamlink is in tools/streamlink.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
-          $env:QT_QPA_PLATFORM = 'windows'
           & $exe --smoke-test
           if ($LASTEXITCODE -ne 0) { throw "Smoke test failed: $LASTEXITCODE" }
           $startupLog = Join-Path $stage 'streamlink-multistream.log'
