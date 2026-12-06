@@ -4,6 +4,8 @@
 #include <QWebEngineView>
 #include <QWebEngineProfile>
 #include <QWebEnginePage>
+#include <QWebEngineScript>
+#include <QWebEngineScriptCollection>
 #include <QWebEngineSettings>
 #include <QWebEngineCookieStore>
 #include <QNetworkCookie>
@@ -1155,6 +1157,11 @@ public:
         libvlc_audio_set_volume(player_, qBound(0, volume, 100));
     }
 
+    void rebindVideoWindow(WId windowHandle) {
+        if (shuttingDown_ || !player_ || !windowHandle) return;
+        libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(windowHandle));
+    }
+
     void shutdown() {
         if (shuttingDown_) return;
         shuttingDown_ = true;
@@ -1241,13 +1248,26 @@ private:
     bool shuttingDown_ = false;
 };
 
+class AccountsWebPage : public QWebEnginePage {
+    Q_OBJECT
+public:
+    explicit AccountsWebPage(QWebEngineProfile *profile, QObject *parent = nullptr)
+        : QWebEnginePage(profile, parent) {}
+
+protected:
+    QWebEnginePage *createWindow(WebWindowType) override {
+        return this;
+    }
+};
+
 class AccountsOverlay : public QWidget {
     Q_OBJECT
 public:
     using ClearSessionCallback = std::function<void(const QString &)>;
+    using ReloadChatCallback = std::function<void()>;
 
-    explicit AccountsOverlay(QWebEngineProfile *profile, QWidget *parent, ClearSessionCallback clearSession)
-        : QWidget(parent), profile_(profile), clearSession_(std::move(clearSession)) {
+    explicit AccountsOverlay(QWebEngineProfile *profile, QWidget *parent, ClearSessionCallback clearSession, ReloadChatCallback reloadChat)
+        : QWidget(parent), profile_(profile), clearSession_(std::move(clearSession)), reloadChat_(std::move(reloadChat)) {
         setObjectName(QStringLiteral("accountsOverlay"));
         setAttribute(Qt::WA_StyledBackground, true);
         setAttribute(Qt::WA_NativeWindow, true);
@@ -1279,7 +1299,7 @@ public:
         card_ = new QWidget(this);
         card_->setObjectName(QStringLiteral("accountsCard"));
         card_->setAttribute(Qt::WA_StyledBackground, true);
-        card_->setFixedSize(460, 620);
+        card_->setFixedSize(460, 660);
 
         auto *cardLayout = new QVBoxLayout(card_);
         cardLayout->setContentsMargins(14, 12, 14, 12);
@@ -1337,14 +1357,34 @@ public:
 
         view_ = new QWebEngineView(card_);
         view_->setObjectName(QStringLiteral("accountsWebView"));
-        view_->setPage(new QWebEnginePage(profile_, view_));
+        view_->setPage(new AccountsWebPage(profile_, view_));
         view_->page()->setBackgroundColor(QColor(14, 14, 16));
         view_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
         view_->page()->settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
+        view_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, true);
         view_->setContextMenuPolicy(Qt::NoContextMenu);
         view_->setMinimumSize(420, 480);
         view_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         cardLayout->addWidget(view_, 1);
+
+        tokenRow_ = new QWidget(card_);
+        auto *tokenLayout = new QHBoxLayout(tokenRow_);
+        tokenLayout->setContentsMargins(0, 0, 0, 0);
+        tokenLayout->setSpacing(8);
+        tokenInput_ = new QLineEdit(tokenRow_);
+        tokenInput_->setPlaceholderText(QStringLiteral("Или вставьте auth-token из куки Twitch..."));
+        tokenInput_->setFixedHeight(32);
+        tokenInput_->setClearButtonEnabled(true);
+        tokenApplyButton_ = new QPushButton(QStringLiteral("Применить"), tokenRow_);
+        tokenApplyButton_->setObjectName(QStringLiteral("accountsTab"));
+        tokenApplyButton_->setFixedHeight(32);
+        tokenApplyButton_->setCursor(Qt::PointingHandCursor);
+        tokenApplyButton_->setFocusPolicy(Qt::NoFocus);
+        tokenLayout->addWidget(tokenInput_, 1);
+        tokenLayout->addWidget(tokenApplyButton_);
+        cardLayout->addWidget(tokenRow_);
+        connect(tokenApplyButton_, &QPushButton::clicked, this, &AccountsOverlay::applyTwitchToken);
+        connect(tokenInput_, &QLineEdit::returnPressed, this, &AccountsOverlay::applyTwitchToken);
 
         status_ = new QLabel(QStringLiteral("Войдите в аккаунт. Сессия сохраняется между запусками приложения."), card_);
         status_->setObjectName(QStringLiteral("accountsStatus"));
@@ -1388,7 +1428,7 @@ protected:
 private:
     QUrl platformUrl() const {
         return platform_ == QStringLiteral("kick")
-            ? QUrl(QStringLiteral("https://kick.com"))
+            ? QUrl(QStringLiteral("https://kick.com/login"))
             : QUrl(QStringLiteral("https://www.twitch.tv/login"));
     }
 
@@ -1396,10 +1436,30 @@ private:
         platform_ = platform;
         twitchButton_->setChecked(platform_ == QStringLiteral("twitch"));
         kickButton_->setChecked(platform_ == QStringLiteral("kick"));
+        tokenRow_->setVisible(platform_ == QStringLiteral("twitch"));
         status_->setText(platform_ == QStringLiteral("twitch")
             ? QStringLiteral("Войдите в Twitch. Поддерживается двухфакторная аутентификация.")
             : QStringLiteral("Войдите в Kick. Сессия будет сохранена в профиле приложения."));
         view_->setUrl(platformUrl());
+    }
+
+    void applyTwitchToken() {
+        const QByteArray token = tokenInput_->text().trimmed().toUtf8();
+        if (token.isEmpty() || !profile_) {
+            status_->setText(QStringLiteral("Введите auth-token Twitch."));
+            return;
+        }
+        QNetworkCookie cookie(QByteArrayLiteral("auth-token"), token);
+        cookie.setDomain(QStringLiteral(".twitch.tv"));
+        cookie.setPath(QStringLiteral("/"));
+        cookie.setSecure(true);
+        cookie.setHttpOnly(true);
+        cookie.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(365));
+        profile_->cookieStore()->setCookie(cookie, QUrl(QStringLiteral("https://www.twitch.tv")));
+        tokenInput_->clear();
+        status_->setText(QStringLiteral("Токен Twitch применён. Обновляю сессию."));
+        view_->setUrl(QUrl(QStringLiteral("https://www.twitch.tv")));
+        if (reloadChat_) reloadChat_();
     }
 
     void clearSelectedSession() {
@@ -1416,8 +1476,12 @@ private:
 
     QWebEngineProfile *profile_ = nullptr;
     ClearSessionCallback clearSession_;
+    ReloadChatCallback reloadChat_;
     QWidget *card_ = nullptr;
     QWebEngineView *view_ = nullptr;
+    QWidget *tokenRow_ = nullptr;
+    QLineEdit *tokenInput_ = nullptr;
+    QPushButton *tokenApplyButton_ = nullptr;
     QPushButton *twitchButton_ = nullptr;
     QPushButton *kickButton_ = nullptr;
     QPushButton *logoutButton_ = nullptr;
@@ -1725,6 +1789,27 @@ private:
         }, Qt::QueuedConnection);
     }
 
+    void rebindVideoSurface() {
+        QTimer::singleShot(0, this, [this] {
+            if (closing_ || !videoFrame_ || !vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+            const WId handle = videoFrame_->winId();
+            if (!handle) return;
+            QPointer<VlcWorker> worker(vlcWorker_);
+            QMetaObject::invokeMethod(vlcWorker_, [worker, handle] {
+                if (worker) worker->rebindVideoWindow(handle);
+            }, Qt::QueuedConnection);
+        });
+        QTimer::singleShot(120, this, [this] {
+            if (closing_ || !videoFrame_ || !vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+            const WId handle = videoFrame_->winId();
+            if (!handle) return;
+            QPointer<VlcWorker> worker(vlcWorker_);
+            QMetaObject::invokeMethod(vlcWorker_, [worker, handle] {
+                if (worker) worker->rebindVideoWindow(handle);
+            }, Qt::QueuedConnection);
+        });
+    }
+
     void requestPlayerStop(int session) {
         if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
         QPointer<VlcWorker> worker(vlcWorker_);
@@ -1841,6 +1926,9 @@ private:
         videoFrame_->setObjectName(QStringLiteral("videoFrame"));
         videoFrame_->setAttribute(Qt::WA_NativeWindow, true);
         videoFrame_->setAttribute(Qt::WA_DontCreateNativeAncestors, true);
+        videoFrame_->setAttribute(Qt::WA_PaintOnScreen, true);
+        videoFrame_->setAttribute(Qt::WA_OpaquePaintEvent, true);
+        videoFrame_->setUpdatesEnabled(false);
         videoFrame_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         videoLayout->addWidget(videoFrame_, 1);
         mainLayout->addWidget(videoContainer_, 1);
@@ -1966,7 +2054,12 @@ private:
         contentLayout->addWidget(body, 1);
         root->addWidget(contentRoot_);
         setCentralWidget(central);
-        accountsOverlay_ = new AccountsOverlay(webProfile_, central, [this](const QString &platform) { clearWebSession(platform); });
+        accountsOverlay_ = new AccountsOverlay(
+            webProfile_,
+            central,
+            [this](const QString &platform) { clearWebSession(platform); },
+            [this] { if (chatPanelVisible_ && !currentUrl_.isEmpty() && chatView_) loadActiveChat(); }
+        );
         accountsOverlay_->setGeometry(central->rect());
         accountsOverlay_->hide();
         connect(accountsOverlay_, &AccountsOverlay::closeRequested, this, [this] { closeAccountsDialog(); });
@@ -2173,6 +2266,15 @@ private:
         QDir().mkpath(storagePath);
         QDir().mkpath(cachePath);
         webProfile_ = new QWebEngineProfile(QStringLiteral("StreamlinkMultistream"), QCoreApplication::instance());
+        webProfile_->setHttpUserAgent(QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
+        webProfile_->setHttpAcceptLanguage(QStringLiteral("ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"));
+        QWebEngineScript webdriverScript;
+        webdriverScript.setName(QStringLiteral("streamlink-webdriver-mask"));
+        webdriverScript.setInjectionPoint(QWebEngineScript::DocumentCreation);
+        webdriverScript.setWorldId(QWebEngineScript::MainWorld);
+        webdriverScript.setRunsOnSubFrames(true);
+        webdriverScript.setSourceCode(QStringLiteral("(function(){try{Object.defineProperty(Navigator.prototype,'webdriver',{get:()=>undefined,configurable:true});Object.defineProperty(navigator,'webdriver',{get:()=>undefined,configurable:true});}catch(e){}})();"));
+        webProfile_->scripts().insert(webdriverScript);
         webProfile_->setPersistentStoragePath(storagePath);
         webProfile_->setCachePath(cachePath);
         webProfile_->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
@@ -2281,6 +2383,7 @@ private:
         chatPanel_->setVisible(chatPanelVisible_);
         chatButton_->setChecked(chatPanelVisible_);
         if (chatPanelVisible_) loadActiveChat();
+        rebindVideoSurface();
     }
 
     void clearChatPanel() {
@@ -2333,8 +2436,13 @@ private:
 
     void requestBytes(const QString &url, std::function<void(QByteArray)> callback) {
         QNetworkRequest request{QUrl(url)};
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
-        request.setTransferTimeout(6000);
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
+        request.setRawHeader("Accept", "*/*");
+        if (url.contains(QStringLiteral("files.kick.com"), Qt::CaseInsensitive)) {
+            request.setRawHeader("Referer", "https://kick.com/");
+            request.setRawHeader("Origin", "https://kick.com");
+        }
+        request.setTransferTimeout(10000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         QNetworkReply *reply = network_->get(request);
         connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
@@ -2468,7 +2576,7 @@ private:
             QNetworkRequest request(QUrl(QStringLiteral("https://gql.twitch.tv/gql")));
             request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
             request.setRawHeader("Client-Id", "kimne78kx3ncx6brgo4mv6wki5h1ko");
-            request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
+            request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
             request.setTransferTimeout(6000);
             auto *reply = network_->post(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
             connect(reply, &QNetworkReply::finished, this, [this, reply, url, meta]() mutable {
@@ -2498,11 +2606,38 @@ private:
         }
     }
 
+    void fetchKickOpenGraph(const QString &url, ChannelMeta meta) {
+        const QUrl pageUrl(QStringLiteral("https://kick.com/%1").arg(meta.name));
+        QNetworkRequest request(pageUrl);
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
+        request.setRawHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8");
+        request.setTransferTimeout(10000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        auto *reply = network_->get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, meta]() mutable {
+            if (closing_) { reply->deleteLater(); return; }
+            const QString html = QString::fromUtf8(reply->readAll());
+            reply->deleteLater();
+            if (meta.avatarUrl.isEmpty()) {
+                const QRegularExpression ogImage(
+                    QStringLiteral("<meta\\b(?=[^>]*(?:property|name)\\s*=\\s*[\"']og:image[\"'])(?=[^>]*content\\s*=\\s*[\"']([^\"']+)[\"'])[^>]*>"),
+                    QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption
+                );
+                const QRegularExpressionMatch match = ogImage.match(html);
+                if (match.hasMatch()) meta.avatarUrl = match.captured(1).trimmed().replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+            }
+            finishMetadata(url, meta);
+        });
+    }
+
     void fetchKick(const QString &url, ChannelMeta meta, bool fallback) {
         const QString endpoint = QStringLiteral("https://kick.com/api/v%1/channels/%2").arg(fallback ? 1 : 2).arg(meta.name);
         QNetworkRequest request{QUrl(endpoint)};
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
-        request.setTransferTimeout(6000);
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
+        request.setRawHeader("Accept", "application/json, text/plain, */*");
+        request.setRawHeader("Origin", "https://kick.com");
+        request.setRawHeader("Referer", QUrl(QStringLiteral("https://kick.com/%1").arg(meta.name)).toEncoded());
+        request.setTransferTimeout(10000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         auto *reply = network_->get(request);
         connect(reply, &QNetworkReply::finished, this, [this, reply, url, meta, fallback]() mutable {
@@ -2510,24 +2645,37 @@ private:
             if (reply->error() != QNetworkReply::NoError) {
                 reply->deleteLater();
                 if (!fallback) fetchKick(url, meta, true);
-                else finishMetadata(url, meta);
+                else fetchKickOpenGraph(url, meta);
                 return;
             }
             const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
             reply->deleteLater();
-            const QJsonObject user = root.value(QStringLiteral("user")).toObject();
+            QJsonObject user = root.value(QStringLiteral("user")).toObject();
+            if (user.isEmpty()) user = root.value(QStringLiteral("channel")).toObject().value(QStringLiteral("user")).toObject();
             QString avatarUrl = user.value(QStringLiteral("profile_pic")).toString();
             if (avatarUrl.isEmpty()) avatarUrl = user.value(QStringLiteral("profilepic")).toString();
+            if (avatarUrl.isEmpty()) avatarUrl = user.value(QStringLiteral("profile_pic_url")).toString();
             if (avatarUrl.isEmpty()) avatarUrl = root.value(QStringLiteral("profile_pic")).toString();
+            if (avatarUrl.isEmpty()) avatarUrl = root.value(QStringLiteral("profile_pic_url")).toString();
             if (!avatarUrl.isEmpty()) meta.avatarUrl = avatarUrl;
             const QJsonObject live = root.value(QStringLiteral("livestream")).toObject();
-            meta.statusKnown = true;
-            meta.isLive = !live.isEmpty();
-            meta.title = meta.isLive ? live.value(QStringLiteral("session_title")).toString() : QString();
-            meta.category.clear();
-            if (meta.isLive) {
-                const QJsonArray categories = live.value(QStringLiteral("categories")).toArray();
-                if (!categories.isEmpty()) meta.category = categories.first().toObject().value(QStringLiteral("name")).toString();
+            if (root.contains(QStringLiteral("livestream")) || root.contains(QStringLiteral("user"))) {
+                meta.statusKnown = true;
+                meta.isLive = !live.isEmpty();
+                meta.title = meta.isLive ? live.value(QStringLiteral("session_title")).toString() : QString();
+                meta.category.clear();
+                if (meta.isLive) {
+                    const QJsonArray categories = live.value(QStringLiteral("categories")).toArray();
+                    if (!categories.isEmpty()) meta.category = categories.first().toObject().value(QStringLiteral("name")).toString();
+                }
+            }
+            if (meta.avatarUrl.isEmpty() && !fallback) {
+                fetchKick(url, meta, true);
+                return;
+            }
+            if (meta.avatarUrl.isEmpty()) {
+                fetchKickOpenGraph(url, meta);
+                return;
             }
             finishMetadata(url, meta);
         });
