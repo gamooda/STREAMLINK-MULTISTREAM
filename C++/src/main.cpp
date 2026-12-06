@@ -34,6 +34,8 @@
 #include <QCloseEvent>
 #include <QResizeEvent>
 #include <QProcess>
+#include <QLocalSocket>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -68,249 +70,311 @@
 
 namespace streamlinkapp {
 
-struct libvlc_instance_t;
-struct libvlc_media_player_t;
-struct libvlc_media_t;
-
-QString win32ErrorText(DWORD code) {
-    wchar_t *buffer = nullptr;
-    const DWORD length = FormatMessageW(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr,
-        code,
-        0,
-        reinterpret_cast<LPWSTR>(&buffer),
-        0,
-        nullptr
-    );
-    const QString detail = length ? QString::fromWCharArray(buffer, static_cast<int>(length)).trimmed() : QString();
-    if (buffer) LocalFree(buffer);
-    return QStringLiteral("Win32 error %1%2").arg(code).arg(detail.isEmpty() ? QString() : QStringLiteral(": ") + detail);
-}
-
-class LibVlcApi {
+class MpvPlayer : public QObject {
 public:
-    using NewFn = libvlc_instance_t *(__cdecl *)(int, const char *const *);
-    using InstanceReleaseFn = void (__cdecl *)(libvlc_instance_t *);
-    using ErrorMessageFn = const char *(__cdecl *)();
-    using PlayerNewFn = libvlc_media_player_t *(__cdecl *)(libvlc_instance_t *);
-    using PlayerReleaseFn = void (__cdecl *)(libvlc_media_player_t *);
-    using PlayerSetHwndFn = void (__cdecl *)(libvlc_media_player_t *, void *);
-    using PlayerToggleInputFn = void (__cdecl *)(libvlc_media_player_t *, unsigned int);
-    using MediaNewLocationFn = libvlc_media_t *(__cdecl *)(libvlc_instance_t *, const char *);
-    using PlayerSetMediaFn = void (__cdecl *)(libvlc_media_player_t *, libvlc_media_t *);
-    using MediaReleaseFn = void (__cdecl *)(libvlc_media_t *);
-    using AudioSetVolumeFn = int (__cdecl *)(libvlc_media_player_t *, int);
-    using PlayerPlayFn = int (__cdecl *)(libvlc_media_player_t *);
-    using PlayerGetTimeFn = int64_t (__cdecl *)(libvlc_media_player_t *);
-    using VideoGetSizeFn = int (__cdecl *)(libvlc_media_player_t *, unsigned int, unsigned int *, unsigned int *);
-    using PlayerSetPauseFn = void (__cdecl *)(libvlc_media_player_t *, int);
-
-    bool load(const QString &appDir) {
-        if (module_) return ready_;
-        error_.clear();
-        const QString corePath = QDir(appDir).filePath(QStringLiteral("libvlccore.dll"));
-        const QString path = QDir(appDir).filePath(QStringLiteral("libvlc.dll"));
-        if (!QFileInfo::exists(corePath)) {
-            error_ = QStringLiteral("Не найден файл: %1").arg(corePath);
-            return false;
-        }
-        if (!QFileInfo::exists(path)) {
-            error_ = QStringLiteral("Не найден файл: %1").arg(path);
-            return false;
-        }
-        const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
-        SetDllDirectoryW(appWide.c_str());
-        coreModule_ = LoadLibraryExW(QDir::toNativeSeparators(corePath).toStdWString().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (!coreModule_) {
-            error_ = QStringLiteral("Не удалось загрузить libvlccore.dll: %1").arg(win32ErrorText(GetLastError()));
-            return false;
-        }
-        module_ = LoadLibraryExW(QDir::toNativeSeparators(path).toStdWString().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (!module_) {
-            error_ = QStringLiteral("Не удалось загрузить libvlc.dll: %1").arg(win32ErrorText(GetLastError()));
-            return false;
-        }
-        newInstance = resolve<NewFn>("libvlc_new");
-        instanceRelease = resolve<InstanceReleaseFn>("libvlc_release");
-        errorMessage = resolve<ErrorMessageFn>("libvlc_errmsg");
-        playerNew = resolve<PlayerNewFn>("libvlc_media_player_new");
-        playerRelease = resolve<PlayerReleaseFn>("libvlc_media_player_release");
-        playerStop = resolve<PlayerReleaseFn>("libvlc_media_player_stop");
-        playerSetHwnd = resolve<PlayerSetHwndFn>("libvlc_media_player_set_hwnd");
-        videoSetMouseInput = resolve<PlayerToggleInputFn>("libvlc_video_set_mouse_input");
-        videoSetKeyInput = resolve<PlayerToggleInputFn>("libvlc_video_set_key_input");
-        mediaNewLocation = resolve<MediaNewLocationFn>("libvlc_media_new_location");
-        playerSetMedia = resolve<PlayerSetMediaFn>("libvlc_media_player_set_media");
-        mediaRelease = resolve<MediaReleaseFn>("libvlc_media_release");
-        audioSetVolume = resolve<AudioSetVolumeFn>("libvlc_audio_set_volume");
-        playerPlay = resolve<PlayerPlayFn>("libvlc_media_player_play");
-        playerGetTime = resolve<PlayerGetTimeFn>("libvlc_media_player_get_time");
-        videoGetSize = resolve<VideoGetSizeFn>("libvlc_video_get_size");
-        playerSetPause = resolve<PlayerSetPauseFn>("libvlc_media_player_set_pause");
-        QStringList missing;
-        if (!newInstance) missing.append(QStringLiteral("libvlc_new"));
-        if (!instanceRelease) missing.append(QStringLiteral("libvlc_release"));
-        if (!playerNew) missing.append(QStringLiteral("libvlc_media_player_new"));
-        if (!playerRelease) missing.append(QStringLiteral("libvlc_media_player_release"));
-        if (!playerStop) missing.append(QStringLiteral("libvlc_media_player_stop"));
-        if (!playerSetHwnd) missing.append(QStringLiteral("libvlc_media_player_set_hwnd"));
-        if (!videoSetMouseInput) missing.append(QStringLiteral("libvlc_video_set_mouse_input"));
-        if (!videoSetKeyInput) missing.append(QStringLiteral("libvlc_video_set_key_input"));
-        if (!mediaNewLocation) missing.append(QStringLiteral("libvlc_media_new_location"));
-        if (!playerSetMedia) missing.append(QStringLiteral("libvlc_media_player_set_media"));
-        if (!mediaRelease) missing.append(QStringLiteral("libvlc_media_release"));
-        if (!audioSetVolume) missing.append(QStringLiteral("libvlc_audio_set_volume"));
-        if (!playerPlay) missing.append(QStringLiteral("libvlc_media_player_play"));
-        if (!playerGetTime) missing.append(QStringLiteral("libvlc_media_player_get_time"));
-        if (!videoGetSize) missing.append(QStringLiteral("libvlc_video_get_size"));
-        if (!playerSetPause) missing.append(QStringLiteral("libvlc_media_player_set_pause"));
-        ready_ = missing.isEmpty();
-        if (!ready_) error_ = QStringLiteral("В libvlc.dll отсутствуют функции: %1").arg(missing.join(QStringLiteral(", ")));
-        return ready_;
+    explicit MpvPlayer(QObject *parent = nullptr) : QObject(parent), process_(this), socket_(this) {
+        connect(&socket_, &QLocalSocket::readyRead, this, [this] { readMessages(); });
+        connect(&socket_, &QLocalSocket::disconnected, this, [this] { connected_ = false; });
+        connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) lastError_ = process_.errorString();
+        });
+        connect(&process_, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
+            connected_ = false;
+            fileLoaded_ = false;
+        });
     }
 
-    QString error() const { return error_; }
+    bool isAvailable(const QString &appDir) const {
+        return QFileInfo::exists(QDir(appDir).filePath(QStringLiteral("tools/mpv/mpv.exe")));
+    }
 
-    NewFn newInstance = nullptr;
-    InstanceReleaseFn instanceRelease = nullptr;
-    ErrorMessageFn errorMessage = nullptr;
-    PlayerNewFn playerNew = nullptr;
-    PlayerReleaseFn playerRelease = nullptr;
-    PlayerReleaseFn playerStop = nullptr;
-    PlayerSetHwndFn playerSetHwnd = nullptr;
-    PlayerToggleInputFn videoSetMouseInput = nullptr;
-    PlayerToggleInputFn videoSetKeyInput = nullptr;
-    MediaNewLocationFn mediaNewLocation = nullptr;
-    PlayerSetMediaFn playerSetMedia = nullptr;
-    MediaReleaseFn mediaRelease = nullptr;
-    AudioSetVolumeFn audioSetVolume = nullptr;
-    PlayerPlayFn playerPlay = nullptr;
-    PlayerGetTimeFn playerGetTime = nullptr;
-    VideoGetSizeFn videoGetSize = nullptr;
-    PlayerSetPauseFn playerSetPause = nullptr;
+    bool start(const QString &appDir, quintptr hostWindow, QString &error) {
+        if (connected_ && process_.state() == QProcess::Running) return true;
+        const QString executable = QDir(appDir).filePath(QStringLiteral("tools/mpv/mpv.exe"));
+        if (!QFileInfo::exists(executable)) {
+            error = QStringLiteral("Не найден mpv.exe: %1").arg(executable);
+            return false;
+        }
+        pipeName_ = QStringLiteral("\\\\.\\pipe\\StreamlinkMpv_%1_%2")
+            .arg(GetCurrentProcessId())
+            .arg(GetTickCount64());
+        const QString windowId = QString::number(static_cast<qulonglong>(hostWindow));
+        process_.setProgram(executable);
+        process_.setArguments({
+            QStringLiteral("--no-config"),
+            QStringLiteral("--idle=yes"),
+            QStringLiteral("--force-window=yes"),
+            QStringLiteral("--terminal=no"),
+            QStringLiteral("--osc=no"),
+            QStringLiteral("--input-default-bindings=no"),
+            QStringLiteral("--wid=%1").arg(windowId),
+            QStringLiteral("--input-ipc-server=%1").arg(pipeName_),
+            QStringLiteral("--vo=gpu"),
+            QStringLiteral("--hwdec=auto-safe"),
+            QStringLiteral("--cache=yes"),
+            QStringLiteral("--cache-secs=8"),
+            QStringLiteral("--network-timeout=15"),
+            QStringLiteral("--keep-open=no"),
+            QStringLiteral("--msg-level=all=error")
+        });
+        process_.setProcessChannelMode(QProcess::SeparateChannels);
+        process_.start();
+        if (!process_.waitForStarted(5000)) {
+            error = QStringLiteral("Не удалось запустить mpv.exe: %1").arg(process_.errorString());
+            return false;
+        }
+        socket_.connectToServer(pipeName_, QIODevice::ReadWrite);
+        if (!socket_.waitForConnected(6000)) {
+            error = QStringLiteral("Не удалось подключиться к IPC mpv: %1").arg(socket_.errorString());
+            const QString output = QString::fromLocal8Bit(process_.readAllStandardError()).trimmed();
+            if (!output.isEmpty()) error += QStringLiteral("\n") + output;
+            shutdown();
+            return false;
+        }
+        connected_ = true;
+        observe(QStringLiteral("time-pos"), 1);
+        observe(QStringLiteral("width"), 2);
+        observe(QStringLiteral("height"), 3);
+        observe(QStringLiteral("pause"), 4);
+        sendProperty(QStringLiteral("volume"), volume_);
+        if (!pendingUrl_.isEmpty()) {
+            const QString url = pendingUrl_;
+            pendingUrl_.clear();
+            loadFile(url);
+        }
+        return true;
+    }
+
+    bool isConnected() const { return connected_ && process_.state() == QProcess::Running; }
+    bool hasFile() const { return fileLoaded_; }
+    qint64 playbackTimeMs() const { return playbackTimeMs_; }
+    unsigned int videoWidth() const { return videoWidth_; }
+    unsigned int videoHeight() const { return videoHeight_; }
+    QString lastError() const { return lastError_; }
+
+    void loadFile(const QString &url) {
+        pendingUrl_ = url;
+        fileLoaded_ = false;
+        playbackTimeMs_ = 0;
+        videoWidth_ = 0;
+        videoHeight_ = 0;
+        if (!isConnected()) return;
+        const QString pending = pendingUrl_;
+        pendingUrl_.clear();
+        QJsonArray command;
+        command.append(QStringLiteral("loadfile"));
+        command.append(pending);
+        command.append(QStringLiteral("replace"));
+        sendCommand(command);
+    }
+
+    void stop() {
+        pendingUrl_.clear();
+        if (isConnected()) {
+            QJsonArray command;
+            command.append(QStringLiteral("stop"));
+            sendCommand(command);
+        }
+        fileLoaded_ = false;
+        playbackTimeMs_ = 0;
+        videoWidth_ = 0;
+        videoHeight_ = 0;
+    }
+
+    void setPaused(bool paused) {
+        paused_ = paused;
+        sendProperty(QStringLiteral("pause"), paused);
+    }
+
+    void setVolume(int value) {
+        volume_ = qBound(0, value, 100);
+        sendProperty(QStringLiteral("volume"), volume_);
+    }
+
+    void shutdown() {
+        if (isConnected()) {
+            QJsonArray command;
+            command.append(QStringLiteral("quit"));
+            sendCommand(command);
+        }
+        connected_ = false;
+        if (socket_.state() != QLocalSocket::UnconnectedState) {
+            socket_.disconnectFromServer();
+            if (socket_.state() != QLocalSocket::UnconnectedState) socket_.waitForDisconnected(500);
+        }
+        if (process_.state() != QProcess::NotRunning) {
+            if (!process_.waitForFinished(2500)) {
+                process_.terminate();
+                if (!process_.waitForFinished(1000)) {
+                    process_.kill();
+                    process_.waitForFinished(1000);
+                }
+            }
+        }
+        fileLoaded_ = false;
+    }
+
+    static int smokeTest(const QString &appDir) {
+        const QString executable = QDir(appDir).filePath(QStringLiteral("tools/mpv/mpv.exe"));
+        const QString logPath = QDir(appDir).filePath(QStringLiteral("streamlink-multistream.log"));
+        auto log = [&logPath](const QString &message) {
+            QFile file(logPath);
+            if (file.open(QIODevice::WriteOnly | QIODevice::Append)) file.write((message + QLatin1Char('\n')).toUtf8());
+        };
+        if (!QFileInfo::exists(executable)) {
+            log(QStringLiteral("MPV executable missing: %1").arg(executable));
+            return 2;
+        }
+        HWND host = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 0, 0, 640, 360, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!host) {
+            log(QStringLiteral("Could not create Win32 host window: %1").arg(GetLastError()));
+            return 3;
+        }
+        const QString pipe = QStringLiteral("\\\\.\\pipe\\StreamlinkMpvSmoke_%1_%2")
+            .arg(GetCurrentProcessId())
+            .arg(GetTickCount64());
+        QProcess process;
+        process.setProgram(executable);
+        process.setArguments({
+            QStringLiteral("--no-config"),
+            QStringLiteral("--idle=yes"),
+            QStringLiteral("--force-window=yes"),
+            QStringLiteral("--terminal=no"),
+            QStringLiteral("--osc=no"),
+            QStringLiteral("--wid=%1").arg(static_cast<qulonglong>(reinterpret_cast<quintptr>(host))),
+            QStringLiteral("--input-ipc-server=%1").arg(pipe),
+            QStringLiteral("--vo=gpu")
+        });
+        process.setProcessChannelMode(QProcess::SeparateChannels);
+        process.start();
+        if (!process.waitForStarted(5000)) {
+            log(QStringLiteral("MPV failed to start: %1").arg(process.errorString()));
+            DestroyWindow(host);
+            return 4;
+        }
+        QLocalSocket socket;
+        socket.connectToServer(pipe, QIODevice::ReadWrite);
+        if (!socket.waitForConnected(6000)) {
+            const QString details = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
+            log(QStringLiteral("MPV IPC connection failed: %1 %2").arg(socket.errorString(), details));
+            process.kill();
+            process.waitForFinished(2000);
+            DestroyWindow(host);
+            return 5;
+        }
+        QJsonObject request;
+        QJsonArray command;
+        command.append(QStringLiteral("get_property"));
+        command.append(QStringLiteral("idle-active"));
+        request.insert(QStringLiteral("command"), command);
+        request.insert(QStringLiteral("request_id"), 1);
+        socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+        socket.flush();
+        QElapsedTimer timeout;
+        timeout.start();
+        QByteArray buffer;
+        bool success = false;
+        while (timeout.elapsed() < 5000 && !success) {
+            if (socket.waitForReadyRead(250)) buffer.append(socket.readAll());
+            int newline = -1;
+            while ((newline = buffer.indexOf('\n')) >= 0) {
+                const QByteArray line = buffer.left(newline).trimmed();
+                buffer.remove(0, newline + 1);
+                const QJsonObject response = QJsonDocument::fromJson(line).object();
+                if (response.value(QStringLiteral("request_id")).toInt(-1) == 1) {
+                    success = response.value(QStringLiteral("error")).toString() == QStringLiteral("success")
+                        && response.value(QStringLiteral("data")).toBool();
+                    break;
+                }
+            }
+        }
+        QJsonObject quitRequest;
+        QJsonArray quitCommand;
+        quitCommand.append(QStringLiteral("quit"));
+        quitRequest.insert(QStringLiteral("command"), quitCommand);
+        socket.write(QJsonDocument(quitRequest).toJson(QJsonDocument::Compact) + '\n');
+        socket.flush();
+        socket.disconnectFromServer();
+        if (!process.waitForFinished(3000)) {
+            process.kill();
+            process.waitForFinished(1000);
+        }
+        DestroyWindow(host);
+        if (!success) {
+            log(QStringLiteral("MPV IPC idle-active check failed."));
+            return 6;
+        }
+        log(QStringLiteral("MPV initialized successfully."));
+        return 0;
+    }
 
 private:
-    template<typename T>
-    T resolve(const char *name) const {
-        return reinterpret_cast<T>(GetProcAddress(module_, name));
+    void observe(const QString &name, int id) {
+        QJsonArray command;
+        command.append(QStringLiteral("observe_property"));
+        command.append(id);
+        command.append(name);
+        sendCommand(command);
     }
 
-    HMODULE coreModule_ = nullptr;
-    HMODULE module_ = nullptr;
-    bool ready_ = false;
-    QString error_;
+    void sendProperty(const QString &name, const QJsonValue &value) {
+        QJsonArray command;
+        command.append(QStringLiteral("set_property"));
+        command.append(name);
+        command.append(value);
+        sendCommand(command);
+    }
+
+    void sendCommand(const QJsonArray &command) {
+        if (!isConnected()) return;
+        QJsonObject request;
+        request.insert(QStringLiteral("command"), command);
+        socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+        socket_.flush();
+    }
+
+    void readMessages() {
+        readBuffer_.append(socket_.readAll());
+        int newline = -1;
+        while ((newline = readBuffer_.indexOf('\n')) >= 0) {
+            const QByteArray line = readBuffer_.left(newline).trimmed();
+            readBuffer_.remove(0, newline + 1);
+            const QJsonObject message = QJsonDocument::fromJson(line).object();
+            const QString event = message.value(QStringLiteral("event")).toString();
+            if (event == QStringLiteral("file-loaded")) {
+                fileLoaded_ = true;
+            } else if (event == QStringLiteral("end-file")) {
+                fileLoaded_ = false;
+            } else if (event == QStringLiteral("property-change")) {
+                const QString name = message.value(QStringLiteral("name")).toString();
+                const QJsonValue data = message.value(QStringLiteral("data"));
+                if (name == QStringLiteral("time-pos")) {
+                    playbackTimeMs_ = data.isDouble() ? qMax<qint64>(0, qRound64(data.toDouble() * 1000.0)) : 0;
+                } else if (name == QStringLiteral("width")) {
+                    videoWidth_ = data.isDouble() ? static_cast<unsigned int>(qMax(0, data.toInt())) : 0;
+                } else if (name == QStringLiteral("height")) {
+                    videoHeight_ = data.isDouble() ? static_cast<unsigned int>(qMax(0, data.toInt())) : 0;
+                } else if (name == QStringLiteral("pause")) {
+                    paused_ = data.toBool();
+                }
+            }
+        }
+    }
+
+    QProcess process_;
+    QLocalSocket socket_;
+    QString pipeName_;
+    QString pendingUrl_;
+    QString lastError_;
+    QByteArray readBuffer_;
+    qint64 playbackTimeMs_ = 0;
+    unsigned int videoWidth_ = 0;
+    unsigned int videoHeight_ = 0;
+    int volume_ = 80;
+    bool connected_ = false;
+    bool fileLoaded_ = false;
+    bool paused_ = false;
 };
-LibVlcApi g_vlcApi;
-
-libvlc_instance_t *libvlc_new(int argc, const char *const *argv) { return g_vlcApi.newInstance ? g_vlcApi.newInstance(argc, argv) : nullptr; }
-void libvlc_release(libvlc_instance_t *instance) { if (g_vlcApi.instanceRelease) g_vlcApi.instanceRelease(instance); }
-libvlc_media_player_t *libvlc_media_player_new(libvlc_instance_t *instance) { return g_vlcApi.playerNew ? g_vlcApi.playerNew(instance) : nullptr; }
-void libvlc_media_player_release(libvlc_media_player_t *player) { if (g_vlcApi.playerRelease) g_vlcApi.playerRelease(player); }
-void libvlc_media_player_stop(libvlc_media_player_t *player) { if (g_vlcApi.playerStop) g_vlcApi.playerStop(player); }
-void libvlc_media_player_set_hwnd(libvlc_media_player_t *player, void *hwnd) { if (g_vlcApi.playerSetHwnd) g_vlcApi.playerSetHwnd(player, hwnd); }
-void libvlc_video_set_mouse_input(libvlc_media_player_t *player, unsigned int enabled) { if (g_vlcApi.videoSetMouseInput) g_vlcApi.videoSetMouseInput(player, enabled); }
-void libvlc_video_set_key_input(libvlc_media_player_t *player, unsigned int enabled) { if (g_vlcApi.videoSetKeyInput) g_vlcApi.videoSetKeyInput(player, enabled); }
-libvlc_media_t *libvlc_media_new_location(libvlc_instance_t *instance, const char *location) { return g_vlcApi.mediaNewLocation ? g_vlcApi.mediaNewLocation(instance, location) : nullptr; }
-void libvlc_media_player_set_media(libvlc_media_player_t *player, libvlc_media_t *media) { if (g_vlcApi.playerSetMedia) g_vlcApi.playerSetMedia(player, media); }
-void libvlc_media_release(libvlc_media_t *media) { if (g_vlcApi.mediaRelease) g_vlcApi.mediaRelease(media); }
-int libvlc_audio_set_volume(libvlc_media_player_t *player, int volume) { return g_vlcApi.audioSetVolume ? g_vlcApi.audioSetVolume(player, volume) : -1; }
-int libvlc_media_player_play(libvlc_media_player_t *player) { return g_vlcApi.playerPlay ? g_vlcApi.playerPlay(player) : -1; }
-int64_t libvlc_media_player_get_time(libvlc_media_player_t *player) { return g_vlcApi.playerGetTime ? g_vlcApi.playerGetTime(player) : -1; }
-int libvlc_video_get_size(libvlc_media_player_t *player, unsigned int number, unsigned int *width, unsigned int *height) { return g_vlcApi.videoGetSize ? g_vlcApi.videoGetSize(player, number, width, height) : -1; }
-void libvlc_media_player_set_pause(libvlc_media_player_t *player, int paused) { if (g_vlcApi.playerSetPause) g_vlcApi.playerSetPause(player, paused); }
-
-const QString SVG_PLUS = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'/></svg>");
-const QString SVG_PLAY = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M8 5v14l11-7z'/></svg>");
-const QString SVG_PAUSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M6 19h4V5H6v14zm8-14v14h4V5h-4z'/></svg>");
-const QString SVG_VOLUME = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'/></svg>");
-const QString SVG_MUTE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z'/></svg>");
-const QString SVG_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>");
-const QString SVG_EXIT_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>");
-const QString SVG_CLOSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/></svg>");
-const QString SVG_CHEVRON = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#adadb8'><path d='M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z'/></svg>");
-const QString SVG_CHEVRON_LEFT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#efeff1'><path d='M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z'/></svg>");
-const QString SVG_CHEVRON_RIGHT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#efeff1'><path d='M8.59 16.59L10 18l6-6-6-6-1.41 1.41L13.17 12z'/></svg>");
-const QString SVG_MINIMIZE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><path d='M5 12 H19'/></svg>");
-const QString SVG_MAXIMIZE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><rect x='5' y='5' width='14' height='14' rx='1'/></svg>");
-const QString SVG_RESTORE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><rect x='8' y='8' width='11' height='11' rx='1'/><path d='M5 16 V5 H16'/></svg>");
-const QString SVG_CLOSE_SMALL = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><path d='M6 6 L18 18 M18 6 L6 18'/></svg>");
-const QString SVG_APP_ICON = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#9147ff'><path d='M4 2 L20 2 L20 14 L16 18 L12 18 L12 21 L9 18 L4 18 Z M6 4 L6 16 L8 16 L11 19 L11 16 L16 16 L18 14 L18 4 Z M13 7 L15 7 L15 13 L13 13 Z M9 7 L11 7 L11 13 L9 13 Z'/></svg>");
-
-const QStringList QUALITIES = {
-    QStringLiteral("best"), QStringLiteral("1080p60"), QStringLiteral("720p60"),
-    QStringLiteral("480p30"), QStringLiteral("360p30"), QStringLiteral("160p30"),
-    QStringLiteral("audio_only")
-};
-
-const QString APP_STYLE = QStringLiteral(R"QSS(
-*:focus { outline: none; }
-QMainWindow { background-color: #0e0e10; border: none; }
-QWidget { color: #efeff1; font-family: "Segoe UI", "Inter", "Roobert", sans-serif; font-size: 13px; border: none; }
-#titleBar { background-color: #18181b; }
-QPushButton#minBtn, QPushButton#maxBtn { background-color: transparent; border: none; }
-QPushButton#minBtn:hover, QPushButton#maxBtn:hover { background-color: #2a2a2e; }
-QPushButton#closeBtn2 { background: transparent; border: none; }
-QPushButton#closeBtn2:hover { background-color: #eb0400; }
-#titleText { color: #efeff1; font-size: 12px; font-weight: 600; }
-#sidebar { background-color: #18181b; border: none; }
-#channelContainer { background-color: #18181b; border: none; }
-QScrollArea { background-color: #18181b; border: none; }
-QScrollArea > QWidget { background-color: #18181b; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
-QScrollBar::handle:vertical { background: #3a3a40; border-radius: 4px; min-height: 20px; }
-QScrollBar::handle:vertical:hover { background: #4a4a50; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: transparent; border: none; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; border: none; }
-QPushButton#sidebarToggleBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
-QPushButton#sidebarToggleBtn:hover { background-color: #2f2f35; }
-QPushButton#addButton { background-color: #9147ff; border: none; border-radius: 6px; }
-QPushButton#addButton:hover { background-color: #772ce8; }
-QPushButton#addButton:pressed { background-color: #5c16c5; }
-QPushButton#controlBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
-QPushButton#controlBtn:hover { background-color: #2f2f35; }
-QPushButton#controlBtn:pressed { background-color: #3a3a40; }
-QPushButton#controlBtn:disabled { background-color: #16161a; }
-QPushButton#deleteBtn { background: transparent; border: none; border-radius: 4px; }
-QPushButton#deleteBtn:hover { background: #3a3a40; }
-QComboBox#cardQuality { background-color: #18181b; border: 1px solid #2a2a2e; border-radius: 4px; padding: 1px 16px 1px 6px; color: #efeff1; font-size: 10px; }
-QComboBox#cardQuality:hover { border-color: #9147ff; }
-QComboBox#cardQuality::drop-down { border: none; width: 14px; }
-QComboBox#cardQuality::down-arrow { image: none; width: 0; height: 0; }
-QComboBox#cardQuality QAbstractItemView { background-color: #18181b; border: 1px solid #2a2a2e; selection-background-color: #9147ff; color: #efeff1; padding: 2px; outline: none; font-size: 11px; }
-QComboBox#cardQuality QAbstractItemView::item { padding: 4px 8px; min-height: 20px; color: #efeff1; }
-QComboBox#cardQuality QAbstractItemView::item:hover { background-color: #26262c; }
-QComboBox#cardQuality QAbstractItemView::item:selected { background-color: #9147ff; color: #ffffff; }
-QSlider::groove:horizontal { height: 4px; background: #2a2a2e; border-radius: 2px; border: none; }
-QSlider::handle:horizontal { background: #efeff1; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; border: none; }
-QSlider::handle:horizontal:hover { background: #ffffff; }
-QSlider::sub-page:horizontal { background: #9147ff; border-radius: 2px; }
-#videoFrame { background-color: #000000; border: none; }
-#videoContainer { background-color: #000000; border: none; }
-#infoBar { background-color: #121215; border: none; }
-#sectionLabel { color: #adadb8; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding: 0px; }
-#controlsBar { background-color: #18181b; border: none; }
-#modalCard { background-color: #18181b; border: 1px solid #2e2e34; border-radius: 10px; }
-#modalTitle { color: #efeff1; font-size: 15px; font-weight: 700; }
-#modalInput { background-color: #0e0e10; border: 1px solid #2a2a2e; border-radius: 6px; padding: 8px 12px; color: #efeff1; selection-background-color: #9147ff; }
-#modalInput:focus { border: 1px solid #9147ff; }
-QPushButton#modalCancelBtn { background-color: #1f1f23; color: #efeff1; border: none; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
-QPushButton#modalCancelBtn:hover { background-color: #2f2f35; }
-QPushButton#modalAddBtn { background-color: #9147ff; color: #ffffff; border: none; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
-QPushButton#modalAddBtn:hover { background-color: #772ce8; }
-QPushButton#modalCloseBtn { background: transparent; border: none; border-radius: 4px; }
-QPushButton#modalCloseBtn:hover { background-color: #2a2a2e; }
-)QSS");
-
-QIcon makeIcon(const QString &svg, int size = 20) {
-    QSvgRenderer renderer(svg.toUtf8());
-    QPixmap pixmap(size, size);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    renderer.render(&painter);
-    painter.end();
-    return QIcon(pixmap);
-}
 
 QString appDirectory() {
     return QCoreApplication::applicationDirPath();
@@ -948,13 +1012,13 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow() {
         setWindowFlags(Qt::FramelessWindowHint);
-        setWindowTitle(QStringLiteral("Twitch VLC Viewer"));
+        setWindowTitle(QStringLiteral("Streamlink Multistream"));
         resize(1280, 760);
         setMinimumSize(900, 540);
         configPath_ = QDir(appDirectory()).filePath(QStringLiteral("channels.json"));
         channels_ = loadChannels();
         network_ = new QNetworkAccessManager(this);
-        initializeVlc();
+        mpvPlayer_ = new MpvPlayer(this);
         buildUi();
         setStyleSheet(APP_STYLE);
         populateChannels();
@@ -994,12 +1058,12 @@ public:
         for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
     }
 
-    bool isReady() const { return vlc_ != nullptr && player_ != nullptr; }
+    bool isReady() const { return mpvPlayer_ && mpvPlayer_->isAvailable(appDirectory()); }
     QString startupError() const { return startupError_; }
 
     ~MainWindow() override {
         stopPlayer();
-        if (vlc_) { libvlc_release(vlc_); vlc_ = nullptr; }
+        if (mpvPlayer_) mpvPlayer_->shutdown();
     }
 
 protected:
@@ -1072,9 +1136,14 @@ protected:
     }
     void showEvent(QShowEvent *event) override {
         QMainWindow::showEvent(event);
-        if (!attached_ && player_ && videoFrame_) {
-            libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(videoFrame_->winId()));
-            attached_ = true;
+        if (!mpvStarted_ && mpvPlayer_ && videoFrame_) {
+            mpvStarted_ = mpvPlayer_->start(appDirectory(), reinterpret_cast<quintptr>(videoFrame_->winId()), startupError_);
+            if (!mpvStarted_) {
+                const QString details = startupError_;
+                QTimer::singleShot(0, this, [this, details] {
+                    QMessageBox::critical(this, QStringLiteral("Ошибка запуска MPV"), details);
+                });
+            }
         }
         QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
     }
@@ -1093,10 +1162,7 @@ protected:
         const auto replies = findChildren<QNetworkReply *>();
         for (QNetworkReply *reply : replies) reply->abort();
         stopPlayer();
-        if (vlc_) {
-            libvlc_release(vlc_);
-            vlc_ = nullptr;
-        }
+        if (mpvPlayer_) mpvPlayer_->shutdown();
         if (overlay_) overlay_->close();
         if (badge_) badge_->close();
         QMainWindow::closeEvent(event);
@@ -1123,54 +1189,6 @@ private:
         if (geometry() != safeGeometry) setGeometry(safeGeometry);
     }
 
-    void writeVlcLog(const QString &message) {
-        QFile log(QDir(appDirectory()).filePath(QStringLiteral("streamlink-multistream.log")));
-        if (log.open(QIODevice::WriteOnly | QIODevice::Append)) log.write((message + QLatin1Char('\n')).toUtf8());
-    }
-
-    void initializeVlc() {
-        const QString appDir = appDirectory();
-        const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
-        SetDllDirectoryW(appWide.c_str());
-        QString pluginPath = QDir(appDir).filePath(QStringLiteral("vlc/plugins"));
-        if (!QDir(pluginPath).exists()) {
-            const QString fallback = QDir(appDir).filePath(QStringLiteral("plugins"));
-            if (QDir(fallback).exists()) pluginPath = fallback;
-        }
-        if (!QDir(pluginPath).exists()) {
-            startupError_ = QStringLiteral("Не найдена папка плагинов VLC. Ожидался путь: %1").arg(pluginPath);
-            writeVlcLog(startupError_);
-            return;
-        }
-        const std::wstring pluginWide = QDir::toNativeSeparators(pluginPath).toStdWString();
-        SetEnvironmentVariableW(L"VLC_PLUGIN_PATH", pluginWide.c_str());
-        _wputenv_s(L"VLC_PLUGIN_PATH", pluginWide.c_str());
-        writeVlcLog(QStringLiteral("App directory: %1").arg(appDir));
-        writeVlcLog(QStringLiteral("VLC plugin directory: %1").arg(pluginPath));
-        if (!g_vlcApi.load(appDir)) {
-            startupError_ = g_vlcApi.error();
-            writeVlcLog(startupError_);
-            return;
-        }
-        const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
-        vlc_ = libvlc_new(3, args);
-        if (!vlc_) {
-            const char *details = g_vlcApi.errorMessage ? g_vlcApi.errorMessage() : nullptr;
-            startupError_ = QStringLiteral("libvlc_new не смог создать VLC instance.%1")
-                .arg(details && *details ? QStringLiteral("\n") + QString::fromUtf8(details) : QString());
-            writeVlcLog(startupError_);
-            return;
-        }
-        player_ = libvlc_media_player_new(vlc_);
-        if (!player_) {
-            startupError_ = QStringLiteral("libvlc_media_player_new вернул пустой указатель.");
-            writeVlcLog(startupError_);
-            libvlc_release(vlc_);
-            vlc_ = nullptr;
-            return;
-        }
-        writeVlcLog(QStringLiteral("VLC initialized successfully."));
-    }
 
     void buildUi() {
         auto *central = new QWidget(this);
@@ -1776,27 +1794,17 @@ private:
     }
 
     void stopPlayer() {
-        if (!player_) return;
-        libvlc_media_player_stop(player_);
-        libvlc_media_player_set_hwnd(player_, nullptr);
-        libvlc_media_player_release(player_);
-        player_ = nullptr;
+        if (mpvPlayer_) mpvPlayer_->stop();
     }
 
     void onStreamResolved(const QString &streamUrl, int session) {
         if (session != sessionId_ || closing_) return;
-        if (!vlc_) { onStreamError(QStringLiteral("Не удалось инициализировать VLC"), session); return; }
-        player_ = libvlc_media_player_new(vlc_);
-        if (!player_) { onStreamError(QStringLiteral("Не удалось создать VLC-плеер"), session); return; }
-        libvlc_video_set_mouse_input(player_, 0);
-        libvlc_video_set_key_input(player_, 0);
-        libvlc_media_t *media = libvlc_media_new_location(vlc_, streamUrl.toUtf8().constData());
-        if (!media) { onStreamError(QStringLiteral("Не удалось открыть поток VLC"), session); return; }
-        libvlc_media_player_set_media(player_, media);
-        libvlc_media_release(media);
-        libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(videoFrame_->winId()));
-        libvlc_audio_set_volume(player_, volumeSlider_->value());
-        if (libvlc_media_player_play(player_) != 0) { onStreamError(QStringLiteral("VLC не смог запустить поток"), session); return; }
+        if (!mpvPlayer_ || !mpvPlayer_->isConnected()) {
+            onStreamError(QStringLiteral("Не удалось подключиться к MPV"), session);
+            return;
+        }
+        mpvPlayer_->setVolume(volumeSlider_->value());
+        mpvPlayer_->loadFile(streamUrl);
         currentSession_ = session;
         playbackTimer_->start();
     }
@@ -1823,12 +1831,9 @@ private:
     void checkPlaybackStarted() {
         if (!loading_ || playbackStarted_) return;
         if (currentSession_ != sessionId_) { playbackTimer_->stop(); return; }
-        if (!player_) return;
-        const bool hasTime = libvlc_media_player_get_time(player_) > 0;
-        bool hasSize = false;
-        unsigned int width = 0;
-        unsigned int height = 0;
-        hasSize = libvlc_video_get_size(player_, 0, &width, &height) == 0 && width > 0 && height > 0;
+        if (!mpvPlayer_ || !mpvPlayer_->hasFile()) return;
+        const bool hasTime = mpvPlayer_->playbackTimeMs() > 0;
+        const bool hasSize = mpvPlayer_->videoWidth() > 0 && mpvPlayer_->videoHeight() > 0;
         if ((currentQuality_ == QStringLiteral("audio_only") && hasTime) || (currentQuality_ != QStringLiteral("audio_only") && hasTime && hasSize)) markPlaybackStarted();
     }
 
@@ -1856,9 +1861,9 @@ private:
     }
 
     void togglePlay() {
-        if (closing_ || modalOpen_ || currentUrl_.isEmpty() || !player_) return;
+        if (closing_ || modalOpen_ || currentUrl_.isEmpty() || !mpvPlayer_ || !mpvPlayer_->hasFile()) return;
         if (paused_) {
-            libvlc_media_player_play(player_);
+            mpvPlayer_->setPaused(false);
             playButton_->setIcon(makeIcon(SVG_PAUSE, 20));
             paused_ = false;
             overlay_->setState(QStringLiteral("playing"));
@@ -1867,7 +1872,7 @@ private:
             overlay_->raise();
             showPlayFade();
         } else {
-            libvlc_media_player_set_pause(player_, 1);
+            mpvPlayer_->setPaused(true);
             playButton_->setIcon(makeIcon(SVG_PLAY, 20));
             paused_ = true;
             overlay_->setState(QStringLiteral("playing"));
@@ -1890,7 +1895,7 @@ private:
     }
 
     void setVolume(int value) {
-        if (player_) libvlc_audio_set_volume(player_, value);
+        if (mpvPlayer_) mpvPlayer_->setVolume(value);
         if (value == 0 && !muted_) {
             volumeButton_->setIcon(makeIcon(SVG_MUTE, 18));
             muted_ = true;
@@ -2007,8 +2012,7 @@ private:
     QSet<QString> metadataInflight_;
     QHash<QWidget *, QGraphicsBlurEffect *> blurEffects_;
     QNetworkAccessManager *network_ = nullptr;
-    libvlc_instance_t *vlc_ = nullptr;
-    libvlc_media_player_t *player_ = nullptr;
+    MpvPlayer *mpvPlayer_ = nullptr;
     QString startupError_;
     QProcess *resolver_ = nullptr;
     QTimer *resolverTimer_ = nullptr;
@@ -2017,7 +2021,7 @@ private:
     int sessionId_ = 0;
     int currentSession_ = 0;
     int preMuteVolume_ = 80;
-    bool attached_ = false;
+    bool mpvStarted_ = false;
     bool paused_ = false;
     bool muted_ = false;
     bool wasMaximized_ = false;
@@ -2063,61 +2067,9 @@ private:
     QVariantAnimation *sidebarAnimation_ = nullptr;
 };
 
-int runVlcSmokeTest() {
-    const QString appDir = QCoreApplication::applicationDirPath();
-    QString pluginPath = QDir(appDir).filePath(QStringLiteral("plugins"));
-    if (!QDir(pluginPath).exists()) {
-        pluginPath = QDir(appDir).filePath(QStringLiteral("vlc/plugins"));
-    }
-    const QString logPath = QDir(appDir).filePath(QStringLiteral("streamlink-multistream.log"));
-    auto log = [&logPath](const QString &message) {
-        const QByteArray bytes = (message + QLatin1Char('\n')).toUtf8();
-        const std::wstring nativePath = QDir::toNativeSeparators(logPath).toStdWString();
-        HANDLE handle = CreateFileW(nativePath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) {
-            std::fprintf(stderr, "Smoke log CreateFileW failed: %lu, path=%s\n", GetLastError(), bytes.constData());
-            return;
-        }
-        DWORD written = 0;
-        WriteFile(handle, bytes.constData(), static_cast<DWORD>(bytes.size()), &written, nullptr);
-        CloseHandle(handle);
-        std::fprintf(stderr, "%s", bytes.constData());
-    };
-    std::fprintf(stderr, "Smoke-test entered. App directory: %s\n", appDir.toUtf8().constData());
-    log(QStringLiteral("Smoke-test app directory: %1").arg(appDir));
-    log(QStringLiteral("Smoke-test VLC plugin directory: %1").arg(pluginPath));
-    if (!QDir(pluginPath).exists()) {
-        log(QStringLiteral("VLC plugin directory does not exist."));
-        return 2;
-    }
-    const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
-    const std::wstring pluginWide = QDir::toNativeSeparators(pluginPath).toStdWString();
-    SetDllDirectoryW(appWide.c_str());
-    SetEnvironmentVariableW(L"VLC_PLUGIN_PATH", pluginWide.c_str());
-    _wputenv_s(L"VLC_PLUGIN_PATH", pluginWide.c_str());
-    if (!g_vlcApi.load(appDir)) {
-        log(g_vlcApi.error());
-        return 3;
-    }
-    const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
-    libvlc_instance_t *instance = g_vlcApi.newInstance(3, args);
-    if (!instance) {
-        const char *details = g_vlcApi.errorMessage ? g_vlcApi.errorMessage() : nullptr;
-        log(QStringLiteral("libvlc_new failed.%1").arg(details && *details ? QStringLiteral(" ") + QString::fromUtf8(details) : QString()));
-        return 4;
-    }
-    libvlc_media_player_t *player = g_vlcApi.playerNew(instance);
-    if (!player) {
-        log(QStringLiteral("libvlc_media_player_new failed."));
-        g_vlcApi.instanceRelease(instance);
-        return 5;
-    }
-    g_vlcApi.playerRelease(player);
-    g_vlcApi.instanceRelease(instance);
-    log(QStringLiteral("VLC initialized successfully."));
-    return 0;
+int runMpvSmokeTest() {
+    return MpvPlayer::smokeTest(QCoreApplication::applicationDirPath());
 }
-
 }
 
 int main(int argc, char *argv[]) {
@@ -2125,7 +2077,7 @@ int main(int argc, char *argv[]) {
         if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--smoke-test")) {
             std::fprintf(stderr, "Smoke-test argument detected.\n");
             QCoreApplication app(argc, argv);
-            const int result = streamlinkapp::runVlcSmokeTest();
+            const int result = streamlinkapp::runMpvSmokeTest();
             std::fprintf(stderr, "Smoke-test result: %d\n", result);
             return result;
         }
@@ -2137,7 +2089,7 @@ int main(int argc, char *argv[]) {
     streamlinkapp::MainWindow window;
     if (!window.isReady()) {
         const QString details = window.startupError().isEmpty() ? QStringLiteral("Причина не определена.") : window.startupError();
-        QMessageBox::critical(nullptr, QStringLiteral("Ошибка запуска VLC"), details + QStringLiteral("\n\nПодробный лог: streamlink-multistream.log рядом с приложением."));
+        QMessageBox::critical(nullptr, QStringLiteral("Ошибка запуска MPV"), details.isEmpty() ? QStringLiteral("MPV не найден рядом с приложением.") : details);
         return 2;
     }
     window.show();
