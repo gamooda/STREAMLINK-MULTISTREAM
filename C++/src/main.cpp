@@ -52,6 +52,8 @@
 #include <QRegularExpression>
 #include <QMessageBox>
 #include <QWindow>
+#include <QScreen>
+#include <QWindowStateChangeEvent>
 #include <QHash>
 #include <QSet>
 #include <functional>
@@ -1008,8 +1010,12 @@ protected:
                 hideBadge();
                 if (modalOpen_) modal_->hide();
             } else {
-                QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
-                if (modalOpen_) syncModalGeometry();
+                QTimer::singleShot(0, this, [this] {
+                    restoreToAvailableWorkArea();
+                    updateOverlayGeometry();
+                    syncBadgePosition();
+                    if (modalOpen_) syncModalGeometry();
+                });
             }
         } else if (event->type() == QEvent::ActivationChange) {
             if (!isActiveWindow()) {
@@ -1097,6 +1103,26 @@ protected:
     }
 
 private:
+    void restoreToAvailableWorkArea() {
+        if (isMaximized() || isFullScreen() || isMinimized()) return;
+        QRect restored = normalGeometry();
+        if (!restored.isValid() || restored.isEmpty()) restored = geometry();
+        QScreen *screen = QGuiApplication::screenAt(restored.center());
+        if (!screen) screen = QGuiApplication::screenAt(QCursor::pos());
+        if (!screen) screen = QGuiApplication::primaryScreen();
+        if (!screen) return;
+        const QRect workArea = screen->availableGeometry();
+        if (workArea.isEmpty()) return;
+        const int minWidth = qMin(minimumWidth(), workArea.width());
+        const int minHeight = qMin(minimumHeight(), workArea.height());
+        const int width = qBound(minWidth, restored.width(), workArea.width());
+        const int height = qBound(minHeight, restored.height(), workArea.height());
+        const int x = qBound(workArea.left(), restored.left(), workArea.right() - width + 1);
+        const int y = qBound(workArea.top(), restored.top(), workArea.bottom() - height + 1);
+        const QRect safeGeometry(x, y, width, height);
+        if (geometry() != safeGeometry) setGeometry(safeGeometry);
+    }
+
     void writeVlcLog(const QString &message) {
         QFile log(QDir(appDirectory()).filePath(QStringLiteral("streamlink-multistream.log")));
         if (log.open(QIODevice::WriteOnly | QIODevice::Append)) log.write((message + QLatin1Char('\n')).toUtf8());
