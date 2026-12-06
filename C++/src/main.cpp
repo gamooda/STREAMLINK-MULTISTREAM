@@ -109,7 +109,7 @@ public:
             QStringLiteral("--osc=no"),
             QStringLiteral("--input-default-bindings=no"),
             QStringLiteral("--wid=%1").arg(windowId),
-            QStringLiteral("--input-ipc-server=%1").arg(pipePath),
+            QStringLiteral("--input-ipc-server=%1").arg(pipeName_),
             QStringLiteral("--vo=gpu"),
             QStringLiteral("--hwdec=auto-safe"),
             QStringLiteral("--cache=yes"),
@@ -124,7 +124,7 @@ public:
             error = QStringLiteral("Не удалось запустить mpv.exe: %1").arg(process_.errorString());
             return false;
         }
-        socket_.connectToServer(pipeName_, QIODevice::ReadWrite);
+        socket_.connectToServer(pipePath, QIODevice::ReadWrite);
         if (!socket_.waitForConnected(6000)) {
             error = QStringLiteral("Не удалось подключиться к IPC mpv: %1").arg(socket_.errorString());
             const QString output = QString::fromLocal8Bit(process_.readAllStandardError()).trimmed();
@@ -237,7 +237,7 @@ public:
             QStringLiteral("--no-config"),
             QStringLiteral("--idle=yes"),
             QStringLiteral("--terminal=no"),
-            QStringLiteral("--input-ipc-server=%1").arg(pipePath),
+            QStringLiteral("--input-ipc-server=%1").arg(pipeName_),
             QStringLiteral("--vo=null"),
             QStringLiteral("--msg-level=all=debug"),
             QStringLiteral("--log-file=%1").arg(mpvLogPath)
