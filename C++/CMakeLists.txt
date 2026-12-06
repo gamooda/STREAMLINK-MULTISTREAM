@@ -7,7 +7,16 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Network Svg WebEngineWidgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Network Svg)
+
+if(NOT DEFINED WEBVIEW2_SDK_DIR)
+    message(FATAL_ERROR "WEBVIEW2_SDK_DIR must point to the extracted Microsoft.Web.WebView2 NuGet package")
+endif()
+
+set(WEBVIEW2_INCLUDE_DIR "${WEBVIEW2_SDK_DIR}/build/native/include")
+if(NOT EXISTS "${WEBVIEW2_INCLUDE_DIR}/WebView2.h")
+    message(FATAL_ERROR "WebView2.h was not found in WEBVIEW2_SDK_DIR")
+endif()
 
 qt_add_executable(StreamlinkMultistream WIN32
     src/main.cpp
@@ -18,9 +27,10 @@ target_link_libraries(StreamlinkMultistream PRIVATE
     Qt6::Widgets
     Qt6::Network
     Qt6::Svg
-    Qt6::WebEngineWidgets
     user32
 )
+
+target_include_directories(StreamlinkMultistream PRIVATE "${WEBVIEW2_INCLUDE_DIR}")
 
 target_compile_definitions(StreamlinkMultistream PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
