@@ -11,6 +11,7 @@ Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Tw
 - Streamlink quality selection and fallback qualities.
 - Embedded VLC playback, pause, volume, mute and fullscreen.
 - Optional Twitch and Kick popout chat in a collapsible right-side panel.
+- Twitch and Kick login in an embedded account window with persistent cookies and cache in `webdata/`.
 - Collapsible sidebar, frameless window, animated controls and add-channel modal.
 - `channels.json` is stored beside the executable.
 
@@ -18,13 +19,13 @@ Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Tw
 
 The GitHub Actions workflow builds a portable x64 package containing the application, Qt runtime, VLC runtime and a reduced portable Streamlink runtime. Download the `Streamlink-Multistream-Windows` artifact from the latest successful **Build Windows** workflow run.
 
-Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to the executable. Twitch and Kick URLs can be added from the plus button.
+Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to the executable. Twitch and Kick URLs can be added from the plus button. Account cookies and web cache are stored in `webdata/` beside the executable.
 
 ## Build requirements
 
 - Windows 10/11 x64
 - Visual Studio 2022 C++ toolchain
-- Qt 6.8 Widgets, Network, Svg, WebEngineWidgets and Declarative
+- Qt 6.8 Widgets, Network, Svg and WebEngineWidgets
 - VLC 3.x Windows runtime
 - CMake 3.24+
 
