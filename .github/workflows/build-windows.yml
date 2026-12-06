@@ -100,13 +100,22 @@ jobs:
             if (Test-Path $source) { Copy-Item $source (Join-Path $stage 'vlc') -Recurse -Force }
           }
           Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
+          $streamlinkRoot = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Directory | Select-Object -First 1
+          if (-not $streamlinkRoot) { throw 'Packaged Streamlink runtime directory missing' }
+          $optionalFfmpeg = Join-Path $streamlinkRoot.FullName 'ffmpeg'
+          if (Test-Path $optionalFfmpeg) { Remove-Item $optionalFfmpeg -Recurse -Force }
+          $remainingFfmpeg = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'ffmpeg.exe' -Recurse -File
+          if ($remainingFfmpeg) { throw 'Optional FFmpeg executable was not removed from the portable package' }
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
           if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
+          $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start without bundled FFmpeg: $streamlinkVersion" }
+          Write-Host "Streamlink runtime check: $streamlinkVersion"
           @'
           Streamlink Multistream portable package
 
           Run StreamlinkMultistream.exe.
-          VLC DLLs and plugins are included. Streamlink is in tools/streamlink.
+          VLC DLLs and plugins are included. Streamlink is in tools/streamlink. The optional standalone FFmpeg executable is omitted because this app resolves direct Twitch/Kick stream URLs for VLC playback.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
           $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
