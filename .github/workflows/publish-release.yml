@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   publish:
-    if: github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[release]')
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '5b9c001f23865c6bb2538ad1b76daf07aad0e287'
     runs-on: ubuntu-latest
     steps:
       - name: Download Windows package artifact
@@ -40,11 +40,8 @@ jobs:
           PACKAGE_FILE: ${{ steps.package.outputs.file }}
           TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh release create v0.1.0 "$PACKAGE_FILE" \
-            --repo "${{ github.repository }}" \
-            --title "Streamlink Multistream v0.1.0" \
-            --target "$TARGET_SHA" \
-            --notes "## Changes
+          cat > release-notes.md <<'EOF'
+          ## Changes
 
           - Fixed the Add channel modal so it stays above the interface and VLC video.
           - Added a blurred, darkened background behind the modal.
@@ -53,4 +50,10 @@ jobs:
 
           ## Installation
 
-          Download and extract `Streamlink-Multistream-Windows.zip`, then run `StreamlinkMultistream.exe`. No separate Qt, VLC or Streamlink installation is required."
+          Download and extract `Streamlink-Multistream-Windows.zip`, then run `StreamlinkMultistream.exe`. No separate Qt, VLC or Streamlink installation is required.
+          EOF
+          gh release create v0.1.0 "$PACKAGE_FILE" \
+            --repo "${{ github.repository }}" \
+            --title "Streamlink Multistream v0.1.0" \
+            --target "$TARGET_SHA" \
+            --notes-file release-notes.md
