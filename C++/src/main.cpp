@@ -1067,6 +1067,10 @@ public:
             if (isCurrent(session)) emit streamFailed(session, QStringLiteral("VLC не смог запустить поток"));
             return;
         }
+        if (!isCurrent(session)) {
+            libvlc_media_player_stop(player_);
+            return;
+        }
         activeSession_ = session;
         if (pollTimer_) pollTimer_->start();
     }
