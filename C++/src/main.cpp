@@ -1019,7 +1019,7 @@ public:
     VlcWorker(libvlc_instance_t *instance, libvlc_media_player_t *player, std::shared_ptr<std::atomic<int>> sessionToken)
         : instance_(instance), player_(player), sessionToken_(std::move(sessionToken)) {}
 
-    void initialize(quintptr windowHandle, int volume) {
+    void initialize(WId windowHandle, int volume) {
         if (!player_ || !instance_) {
             emit initialized(false, QStringLiteral("Не удалось инициализировать VLC-плеер."));
             return;
@@ -1397,7 +1397,7 @@ private:
                 (currentQuality_ != QStringLiteral("audio_only") && hasTime && hasSize)) markPlaybackStarted();
         }, Qt::QueuedConnection);
         vlcThread_->start();
-        const quintptr windowHandle = reinterpret_cast<quintptr>(videoFrame_->winId());
+        const WId windowHandle = videoFrame_->winId();
         const int volume = volumeSlider_->value();
         QPointer<VlcWorker> worker(vlcWorker_);
         QMetaObject::invokeMethod(vlcWorker_, [worker, windowHandle, volume] {
