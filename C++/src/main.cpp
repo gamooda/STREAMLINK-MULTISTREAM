@@ -1659,7 +1659,6 @@ private:
         metadataInflight_.remove(url);
         if (currentUrl_ == url) {
             currentUrl_.clear();
-            ++sessionId_;
             const int session = ++sessionId_;
             sessionToken_->store(session, std::memory_order_release);
             playbackStarted_ = false;
