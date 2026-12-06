@@ -72,7 +72,7 @@ namespace streamlinkapp {
 
 class MpvPlayer : public QObject {
 public:
-    explicit MpvPlayer(QObject *parent = nullptr) : QObject(parent), process_(this), socket_(this) {
+    explicit MpvPlayer(QObject *parent = nullptr) : QObject(parent), process_(), socket_() {
         connect(&socket_, &QLocalSocket::readyRead, this, [this] { readMessages(); });
         connect(&socket_, &QLocalSocket::disconnected, this, [this] { connected_ = false; });
         connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -2088,8 +2088,10 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(streamlinkapp::makeIcon(streamlinkapp::SVG_APP_ICON, 32));
     streamlinkapp::MainWindow window;
     if (!window.isReady()) {
-        const QString details = window.startupError().isEmpty() ? QStringLiteral("Причина не определена.") : window.startupError();
-        QMessageBox::critical(nullptr, QStringLiteral("Ошибка запуска MPV"), details.isEmpty() ? QStringLiteral("MPV не найден рядом с приложением.") : details);
+        const QString details = window.startupError().isEmpty()
+            ? QStringLiteral("Не найден файл tools/mpv/mpv.exe рядом с приложением.")
+            : window.startupError();
+        QMessageBox::critical(nullptr, QStringLiteral("Ошибка запуска MPV"), details);
         return 2;
     }
     window.show();
