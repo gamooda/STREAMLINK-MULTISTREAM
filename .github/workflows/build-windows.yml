@@ -133,7 +133,7 @@ jobs:
             }
           }
           $requiredPluginGroups = @{
-            stream_filter = @('libhls_plugin.dll', 'libinflate_plugin.dll', 'libcache_read_plugin.dll', 'libprefetch_plugin.dll', 'libdecomp_plugin.dll')
+            stream_filter = @('libinflate_plugin.dll', 'libcache_read_plugin.dll', 'libprefetch_plugin.dll')
             packetizer = @('libpacketizer_h264_plugin.dll', 'libpacketizer_hevc_plugin.dll', 'libpacketizer_mpeg4audio_plugin.dll', 'libpacketizer_copy_plugin.dll')
             video_output = @('libdirect3d11_plugin.dll', 'libdirect3d9_plugin.dll', 'libdrawable_plugin.dll')
             audio_output = @('libwasapi_plugin.dll', 'libdirectsound_plugin.dll', 'libmmdevice_plugin.dll')
@@ -148,6 +148,8 @@ jobs:
               if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC streaming plugin is missing: $folder/$requiredPlugin" }
             }
           }
+          if (-not (Test-Path (Join-Path $pluginsTarget 'demux/libadaptive_plugin.dll'))) { throw 'Required VLC HLS/DASH demux plugin is missing: demux/libadaptive_plugin.dll' }
+          if (-not (Test-Path (Join-Path $pluginsTarget 'stream_filter'))) { throw 'Required VLC stream_filter directory is missing' }
           if (-not (Test-Path (Join-Path $pluginsTarget 'misc/libgnutls_plugin.dll'))) { throw 'Required VLC HTTPS plugin is missing: misc/libgnutls_plugin.dll' }
           foreach ($fileName in @('axvlc.dll', 'dxcompiler.dll', 'dxil.dll')) {
             $filePath = Join-Path $stage $fileName
