@@ -1,0 +1,111 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.3
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtsvg
+          cache: true
+
+      - name: Download VLC runtime and SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'vlc-win64.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'vlc-package'
+          Invoke-WebRequest 'https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.24-win64.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $header = Get-ChildItem -Path $extract -Filter 'vlc.h' -Recurse | Select-Object -First 1
+          if (-not $header) { throw 'VLC SDK header vlc/vlc.h not found' }
+          $vlcRoot = $header.Directory.Parent.Parent.Parent.FullName
+          if (-not (Test-Path (Join-Path $vlcRoot 'sdk/lib/libvlc.lib'))) { throw 'VLC import library not found' }
+          "VLC_ROOT=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Configure CMake
+        shell: pwsh
+        run: cmake -S C++ -B build -A x64 -DVLC_ROOT="$env:VLC_ROOT" -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Download portable Streamlink
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'streamlink-portable.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'streamlink-portable'
+          Invoke-WebRequest 'https://github.com/streamlink/windows-builds/releases/download/8.6.3-1/streamlink-8.6.3-1-py315-x86_64.zip' -OutFile $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '3b1f1470d4b135080a8107ca2917379ca3ff5acadbcdc215568b79eea1450497') { throw "Streamlink archive checksum mismatch: $hash" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $streamlink = Get-ChildItem -Path $extract -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
+          if (-not $streamlink) { throw 'streamlink.exe not found in portable archive' }
+          "STREAMLINK_DIST=$extract" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Prepare portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'StreamlinkMultistream'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'vlc') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
+          $exe = Join-Path $stage 'StreamlinkMultistream.exe'
+          Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
+          & windeployqt --release --no-translations $exe
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
+          Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
+          foreach ($folder in @('plugins', 'lua', 'locale', 'share')) {
+            $source = Join-Path $env:VLC_DIST $folder
+            if (Test-Path $source) { Copy-Item $source (Join-Path $stage 'vlc') -Recurse -Force }
+          }
+          Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
+          $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
+          if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
+          @'
+          Streamlink Multistream portable package
+
+          Run StreamlinkMultistream.exe.
+          VLC and Streamlink runtimes are included in this folder.
+          channels.json is created beside the application after the first launch.
+          '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & $exe --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Smoke test failed: $LASTEXITCODE" }
+          $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
+          "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Streamlink-Multistream-Windows
+          path: ${{ env.PACKAGE_PATH }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

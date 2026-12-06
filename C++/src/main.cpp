@@ -1,0 +1,1864 @@
+#include <QApplication>
+#include <QMainWindow>
+#include <QWidget>
+#include <QFrame>
+#include <QLabel>
+#include <QPushButton>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QSlider>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QSizePolicy>
+#include <QTimer>
+#include <QPropertyAnimation>
+#include <QVariantAnimation>
+#include <QGraphicsBlurEffect>
+#include <QPainter>
+#include <QPainterPath>
+#include <QSvgRenderer>
+#include <QByteArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QNetworkAccessManager>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QRegularExpression>
+#include <QKeyEvent>
+#include <QMoveEvent>
+#include <QShowEvent>
+#include <QCloseEvent>
+#include <QResizeEvent>
+#include <QProcess>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QMouseEvent>
+#include <QEvent>
+#include <QCursor>
+#include <QFontMetrics>
+#include <QPointer>
+#include <QUrl>
+#include <QCloseEvent>
+#include <QShowEvent>
+#include <QMoveEvent>
+#include <QKeyEvent>
+#include <QRegularExpression>
+#include <QMessageBox>
+#include <QWindow>
+#include <QHash>
+#include <QSet>
+#include <functional>
+#include <algorithm>
+#include <memory>
+#include <cstdlib>
+#include <string>
+#include <QEnterEvent>
+#include <windows.h>
+#include <vlc/vlc.h>
+
+namespace streamlinkapp {
+
+const QString SVG_PLUS = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'/></svg>");
+const QString SVG_PLAY = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M8 5v14l11-7z'/></svg>");
+const QString SVG_PAUSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M6 19h4V5H6v14zm8-14v14h4V5h-4z'/></svg>");
+const QString SVG_VOLUME = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'/></svg>");
+const QString SVG_MUTE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z'/></svg>");
+const QString SVG_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>");
+const QString SVG_EXIT_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>");
+const QString SVG_CLOSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/></svg>");
+const QString SVG_CHEVRON = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#adadb8'><path d='M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z'/></svg>");
+const QString SVG_CHEVRON_LEFT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#efeff1'><path d='M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z'/></svg>");
+const QString SVG_CHEVRON_RIGHT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#efeff1'><path d='M8.59 16.59L10 18l6-6-6-6-1.41 1.41L13.17 12z'/></svg>");
+const QString SVG_MINIMIZE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><path d='M5 12 H19'/></svg>");
+const QString SVG_MAXIMIZE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><rect x='5' y='5' width='14' height='14' rx='1'/></svg>");
+const QString SVG_RESTORE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><rect x='8' y='8' width='11' height='11' rx='1'/><path d='M5 16 V5 H16'/></svg>");
+const QString SVG_CLOSE_SMALL = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><path d='M6 6 L18 18 M18 6 L6 18'/></svg>");
+const QString SVG_APP_ICON = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#9147ff'><path d='M4 2 L20 2 L20 14 L16 18 L12 18 L12 21 L9 18 L4 18 Z M6 4 L6 16 L8 16 L11 19 L11 16 L16 16 L18 14 L18 4 Z M13 7 L15 7 L15 13 L13 13 Z M9 7 L11 7 L11 13 L9 13 Z'/></svg>");
+
+const QStringList QUALITIES = {
+    QStringLiteral("best"), QStringLiteral("1080p60"), QStringLiteral("720p60"),
+    QStringLiteral("480p30"), QStringLiteral("360p30"), QStringLiteral("160p30"),
+    QStringLiteral("audio_only")
+};
+
+const QString APP_STYLE = QStringLiteral(R"QSS(
+*:focus { outline: none; }
+QMainWindow { background-color: #0e0e10; border: none; }
+QWidget { color: #efeff1; font-family: "Segoe UI", "Inter", "Roobert", sans-serif; font-size: 13px; border: none; }
+#titleBar { background-color: #18181b; }
+QPushButton#minBtn, QPushButton#maxBtn { background-color: transparent; border: none; }
+QPushButton#minBtn:hover, QPushButton#maxBtn:hover { background-color: #2a2a2e; }
+QPushButton#closeBtn2 { background: transparent; border: none; }
+QPushButton#closeBtn2:hover { background-color: #eb0400; }
+#titleText { color: #efeff1; font-size: 12px; font-weight: 600; }
+#sidebar { background-color: #18181b; border: none; }
+#channelContainer { background-color: #18181b; border: none; }
+QScrollArea { background-color: #18181b; border: none; }
+QScrollArea > QWidget { background-color: #18181b; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
+QScrollBar::handle:vertical { background: #3a3a40; border-radius: 4px; min-height: 20px; }
+QScrollBar::handle:vertical:hover { background: #4a4a50; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: transparent; border: none; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; border: none; }
+QPushButton#sidebarToggleBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
+QPushButton#sidebarToggleBtn:hover { background-color: #2f2f35; }
+QPushButton#addButton { background-color: #9147ff; border: none; border-radius: 6px; }
+QPushButton#addButton:hover { background-color: #772ce8; }
+QPushButton#addButton:pressed { background-color: #5c16c5; }
+QPushButton#controlBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
+QPushButton#controlBtn:hover { background-color: #2f2f35; }
+QPushButton#controlBtn:pressed { background-color: #3a3a40; }
+QPushButton#controlBtn:disabled { background-color: #16161a; }
+QPushButton#deleteBtn { background: transparent; border: none; border-radius: 4px; }
+QPushButton#deleteBtn:hover { background: #3a3a40; }
+QComboBox#cardQuality { background-color: #18181b; border: 1px solid #2a2a2e; border-radius: 4px; padding: 1px 16px 1px 6px; color: #efeff1; font-size: 10px; }
+QComboBox#cardQuality:hover { border-color: #9147ff; }
+QComboBox#cardQuality::drop-down { border: none; width: 14px; }
+QComboBox#cardQuality::down-arrow { image: none; width: 0; height: 0; }
+QComboBox#cardQuality QAbstractItemView { background-color: #18181b; border: 1px solid #2a2a2e; selection-background-color: #9147ff; color: #efeff1; padding: 2px; outline: none; font-size: 11px; }
+QComboBox#cardQuality QAbstractItemView::item { padding: 4px 8px; min-height: 20px; color: #efeff1; }
+QComboBox#cardQuality QAbstractItemView::item:hover { background-color: #26262c; }
+QComboBox#cardQuality QAbstractItemView::item:selected { background-color: #9147ff; color: #ffffff; }
+QSlider::groove:horizontal { height: 4px; background: #2a2a2e; border-radius: 2px; border: none; }
+QSlider::handle:horizontal { background: #efeff1; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; border: none; }
+QSlider::handle:horizontal:hover { background: #ffffff; }
+QSlider::sub-page:horizontal { background: #9147ff; border-radius: 2px; }
+#videoFrame { background-color: #000000; border: none; }
+#videoContainer { background-color: #000000; border: none; }
+#infoBar { background-color: #121215; border: none; }
+#sectionLabel { color: #adadb8; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding: 0px; }
+#controlsBar { background-color: #18181b; border: none; }
+#modalCard { background-color: #18181b; border: 1px solid #2e2e34; border-radius: 10px; }
+#modalTitle { color: #efeff1; font-size: 15px; font-weight: 700; }
+#modalInput { background-color: #0e0e10; border: 1px solid #2a2a2e; border-radius: 6px; padding: 8px 12px; color: #efeff1; selection-background-color: #9147ff; }
+#modalInput:focus { border: 1px solid #9147ff; }
+QPushButton#modalCancelBtn { background-color: #1f1f23; color: #efeff1; border: none; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
+QPushButton#modalCancelBtn:hover { background-color: #2f2f35; }
+QPushButton#modalAddBtn { background-color: #9147ff; color: #ffffff; border: none; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
+QPushButton#modalAddBtn:hover { background-color: #772ce8; }
+QPushButton#modalCloseBtn { background: transparent; border: none; border-radius: 4px; }
+QPushButton#modalCloseBtn:hover { background-color: #2a2a2e; }
+)QSS");
+
+QIcon makeIcon(const QString &svg, int size = 20) {
+    QSvgRenderer renderer(svg.toUtf8());
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    renderer.render(&painter);
+    painter.end();
+    return QIcon(pixmap);
+}
+
+QString appDirectory() {
+    return QCoreApplication::applicationDirPath();
+}
+
+QString parseChannelName(QString url) {
+    url = url.trimmed();
+    if (url.isEmpty()) return {};
+    const QStringList prefixes = {QStringLiteral("https://"), QStringLiteral("http://"), QStringLiteral("rtmp://")};
+    for (const QString &prefix : prefixes) {
+        if (url.startsWith(prefix, Qt::CaseInsensitive)) {
+            url.remove(0, prefix.size());
+            break;
+        }
+    }
+    if (url.startsWith(QStringLiteral("www."), Qt::CaseInsensitive)) url.remove(0, 4);
+    const int slash = url.indexOf('/');
+    if (slash >= 0) {
+        const QString path = url.mid(slash + 1);
+        QString segment = path.section('/', 0, 0).section('?', 0, 0).section('#', 0, 0).trimmed();
+        if (!segment.isEmpty()) return segment.toLower();
+    }
+    return url.section('/', 0, 0).section('?', 0, 0).section('#', 0, 0).trimmed().toLower();
+}
+
+QPixmap circularPixmap(const QByteArray &bytes, int size) {
+    QPixmap source;
+    if (bytes.isEmpty() || !source.loadFromData(bytes) || source.isNull()) return {};
+    source = source.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    if (source.width() > size || source.height() > size) {
+        const int x = qMax(0, (source.width() - size) / 2);
+        const int y = qMax(0, (source.height() - size) / 2);
+        source = source.copy(x, y, size, size);
+    }
+    QPixmap result(size, size);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addEllipse(0, 0, size, size);
+    painter.setClipPath(clip);
+    painter.drawPixmap(0, 0, source);
+    return result;
+}
+
+QString streamlinkQuality(const QString &quality) {
+    if (quality == QStringLiteral("480p30")) return QStringLiteral("480p30,480p,worst");
+    if (quality == QStringLiteral("360p30")) return QStringLiteral("360p30,360p,worst");
+    if (quality == QStringLiteral("160p30")) return QStringLiteral("160p30,160p,worst");
+    return quality;
+}
+
+QString findStreamlinkExecutable() {
+    const QString base = QDir(appDirectory()).filePath(QStringLiteral("tools/streamlink"));
+    const QStringList direct = {
+        QDir(base).filePath(QStringLiteral("streamlink.exe")),
+        QDir(base).filePath(QStringLiteral("streamlinkw.exe")),
+        QDir(base).filePath(QStringLiteral("bin/streamlink.exe"))
+    };
+    for (const QString &path : direct) if (QFileInfo::exists(path)) return path;
+    QDirIterator iterator(base, QStringList{QStringLiteral("streamlink.exe")}, QDir::Files, QDirIterator::Subdirectories);
+    if (iterator.hasNext()) return iterator.next();
+    QString path = QStandardPaths::findExecutable(QStringLiteral("streamlink.exe"));
+    if (path.isEmpty()) path = QStandardPaths::findExecutable(QStringLiteral("streamlink"));
+    return path;
+}
+
+struct ChannelMeta {
+    QString name;
+    QString avatarUrl;
+    QString title;
+    QString category;
+    bool isLive = false;
+    QPixmap avatar32;
+    QPixmap avatar36;
+};
+
+struct ChannelEntry {
+    QString name;
+    QString url;
+    QString quality = QStringLiteral("best");
+};
+
+class ElidedLabel : public QLabel {
+public:
+    explicit ElidedLabel(QWidget *parent = nullptr) : QLabel(parent) {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+    void setFullText(const QString &text) {
+        fullText_ = text;
+        setToolTip(fullText_);
+        applyElide();
+    }
+    QString fullText() const { return fullText_; }
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QLabel::resizeEvent(event);
+        applyElide();
+    }
+private:
+    void applyElide() {
+        const int available = qMax(0, width() - 2);
+        if (available <= 0) {
+            QLabel::setText(fullText_);
+            return;
+        }
+        QLabel::setText(fontMetrics().elidedText(fullText_, Qt::ElideRight, available));
+    }
+    QString fullText_;
+};
+
+class ChannelCard : public QWidget {
+    Q_OBJECT
+public:
+    ChannelCard(const ChannelEntry &entry, QWidget *parent = nullptr) : QWidget(parent), entry_(entry) {
+        setObjectName(QStringLiteral("channelItem"));
+        setAttribute(Qt::WA_StyledBackground, true);
+        setFixedHeight(54);
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+        auto *layout = new QHBoxLayout(this);
+        layout->setContentsMargins(8, 4, 6, 4);
+        layout->setSpacing(8);
+        avatar_ = new QLabel(this);
+        avatar_->setFixedSize(32, 32);
+        avatar_->setAlignment(Qt::AlignCenter);
+        avatar_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 16px; color: #efeff1; font-size: 13px; font-weight: 700;"));
+        avatar_->setText(entry.name.trimmed().left(1).toUpper().isEmpty() ? QStringLiteral("?") : entry.name.trimmed().left(1).toUpper());
+        layout->addWidget(avatar_);
+        textColumn_ = new QWidget(this);
+        textColumn_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto *textLayout = new QVBoxLayout(textColumn_);
+        textLayout->setContentsMargins(0, 0, 0, 0);
+        textLayout->setSpacing(1);
+        nameLabel_ = new ElidedLabel(textColumn_);
+        nameLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        nameLabel_->setStyleSheet(QStringLiteral("background: transparent; color: #efeff1; font-size: 13px; font-weight: 600;"));
+        nameLabel_->setFullText(entry.name);
+        textLayout->addWidget(nameLabel_);
+        categoryLabel_ = new ElidedLabel(textColumn_);
+        categoryLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        categoryLabel_->setStyleSheet(QStringLiteral("background: transparent; color: #adadb8; font-size: 11px;"));
+        textLayout->addWidget(categoryLabel_);
+        layout->addWidget(textColumn_, 1);
+        qualityCombo_ = new QComboBox(this);
+        qualityCombo_->setObjectName(QStringLiteral("cardQuality"));
+        qualityCombo_->addItems(QUALITIES);
+        qualityCombo_->setCurrentText(entry.quality);
+        qualityCombo_->setFixedSize(86, 22);
+        qualityCombo_->setFocusPolicy(Qt::NoFocus);
+        qualityCombo_->setCursor(Qt::PointingHandCursor);
+        qualityCombo_->view()->setMinimumWidth(110);
+        qualityCombo_->setVisible(false);
+        layout->addWidget(qualityCombo_);
+        deleteButton_ = new QPushButton(this);
+        deleteButton_->setObjectName(QStringLiteral("deleteBtn"));
+        deleteButton_->setFixedSize(22, 22);
+        deleteButton_->setCursor(Qt::PointingHandCursor);
+        deleteButton_->setIcon(makeIcon(SVG_CLOSE, 12));
+        deleteButton_->setIconSize(QSize(12, 12));
+        deleteButton_->setFocusPolicy(Qt::NoFocus);
+        deleteButton_->setVisible(false);
+        layout->addWidget(deleteButton_);
+        connect(qualityCombo_, &QComboBox::currentTextChanged, this, [this](const QString &quality) {
+            entry_.quality = quality;
+            emit qualityChanged(entry_.url, quality);
+        });
+        connect(deleteButton_, &QPushButton::clicked, this, [this] { emit deleteRequested(entry_.url); });
+        refreshStyle();
+    }
+
+    QString url() const { return entry_.url; }
+    void setActive(bool active) {
+        active_ = active;
+        updateActionVisibility();
+        refreshStyle();
+    }
+    void applyMetadata(const ChannelMeta &meta) {
+        isLive_ = meta.isLive;
+        categoryText_ = !isLive_ ? QStringLiteral("Офлайн") : meta.category;
+        categoryLabel_->setFullText(categoryText_);
+        avatarPixmap_ = meta.avatar32;
+        applyAvatar();
+        QString tip = entry_.name;
+        if (!categoryText_.isEmpty()) tip += QLatin1Char('\n') + categoryText_;
+        setToolTip(tip);
+    }
+    void setCompact(bool compact) {
+        if (compact_ == compact) return;
+        compact_ = compact;
+        if (compact_) {
+            setFixedHeight(44);
+            avatar_->setFixedSize(34, 34);
+            avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 17px; color: #efeff1; font-size: 14px; font-weight: 700;"));
+            textColumn_->hide();
+            qualityCombo_->hide();
+            deleteButton_->hide();
+            layout()->setAlignment(avatar_, Qt::AlignCenter);
+            qobject_cast<QHBoxLayout *>(layout())->setContentsMargins(8, 4, 8, 4);
+        } else {
+            setFixedHeight(54);
+            avatar_->setFixedSize(32, 32);
+            avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 16px; color: #efeff1; font-size: 13px; font-weight: 700;"));
+            textColumn_->show();
+            layout()->setAlignment(avatar_, Qt::Alignment());
+            qobject_cast<QHBoxLayout *>(layout())->setContentsMargins(8, 4, 6, 4);
+            updateActionVisibility();
+        }
+        applyAvatar();
+    }
+
+signals:
+    void playRequested(const QString &url);
+    void deleteRequested(const QString &url);
+    void qualityChanged(const QString &url, const QString &quality);
+
+protected:
+    void enterEvent(QEnterEvent *event) override {
+        hovered_ = true;
+        updateActionVisibility();
+        refreshStyle();
+        QWidget::enterEvent(event);
+    }
+    void leaveEvent(QEvent *event) override {
+        QTimer::singleShot(0, this, [this] {
+            if (qualityCombo_->view()->isVisible()) return;
+            const QPoint position = mapFromGlobal(QCursor::pos());
+            if (!rect().contains(position)) {
+                hovered_ = false;
+                updateActionVisibility();
+                refreshStyle();
+            }
+        });
+        QWidget::leaveEvent(event);
+    }
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) emit playRequested(entry_.url);
+        QWidget::mousePressEvent(event);
+    }
+
+private:
+    void applyAvatar() {
+        if (!avatarPixmap_.isNull()) {
+            avatar_->setPixmap(compact_ ? avatarPixmap_.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation) : avatarPixmap_);
+            avatar_->setText({});
+        } else {
+            avatar_->setPixmap({});
+            avatar_->setText(entry_.name.trimmed().left(1).toUpper().isEmpty() ? QStringLiteral("?") : entry_.name.trimmed().left(1).toUpper());
+        }
+    }
+    void updateActionVisibility() {
+        if (compact_) {
+            qualityCombo_->hide();
+            deleteButton_->hide();
+            return;
+        }
+        const bool show = hovered_ || active_;
+        qualityCombo_->setVisible(show);
+        deleteButton_->setVisible(show);
+    }
+    void refreshStyle() {
+        QString background;
+        QString border;
+        if (active_) {
+            background = QStringLiteral("#2b2240");
+            border = QStringLiteral("#9147ff");
+        } else if (hovered_) {
+            background = QStringLiteral("#292930");
+            border = QStringLiteral("#3f3f46");
+        } else {
+            background = QStringLiteral("#202024");
+            border = QStringLiteral("#2e2e34");
+        }
+        setStyleSheet(QStringLiteral("#channelItem { background-color: %1; border: 1px solid %2; border-radius: 6px; }").arg(background, border));
+    }
+
+    ChannelEntry entry_;
+    QLabel *avatar_ = nullptr;
+    QWidget *textColumn_ = nullptr;
+    ElidedLabel *nameLabel_ = nullptr;
+    ElidedLabel *categoryLabel_ = nullptr;
+    QComboBox *qualityCombo_ = nullptr;
+    QPushButton *deleteButton_ = nullptr;
+    QPixmap avatarPixmap_;
+    QString categoryText_;
+    bool hovered_ = false;
+    bool active_ = false;
+    bool compact_ = false;
+    bool isLive_ = false;
+};
+
+class TitleBar : public QWidget {
+    Q_OBJECT
+public:
+    explicit TitleBar(QMainWindow *window) : QWidget(window), window_(window) {
+        setObjectName(QStringLiteral("titleBar"));
+        setFixedHeight(34);
+        auto *layout = new QHBoxLayout(this);
+        layout->setContentsMargins(12, 0, 0, 0);
+        layout->setSpacing(0);
+        auto *icon = new QLabel(this);
+        icon->setFixedSize(20, 20);
+        icon->setPixmap(makeIcon(SVG_APP_ICON, 16).pixmap(16, 16));
+        icon->setAlignment(Qt::AlignCenter);
+        icon->setStyleSheet(QStringLiteral("background: transparent;"));
+        layout->addWidget(icon);
+        layout->addSpacing(10);
+        auto *title = new QLabel(QStringLiteral("Twitch VLC Viewer"), this);
+        title->setObjectName(QStringLiteral("titleText"));
+        title->setStyleSheet(QStringLiteral("background: transparent;"));
+        layout->addWidget(title);
+        layout->addStretch();
+        minButton_ = makeButton(SVG_MINIMIZE, QStringLiteral("minBtn"));
+        maxButton_ = makeButton(SVG_MAXIMIZE, QStringLiteral("maxBtn"));
+        closeButton_ = makeButton(SVG_CLOSE_SMALL, QStringLiteral("closeBtn2"));
+        connect(minButton_, &QPushButton::clicked, window_, &QMainWindow::showMinimized);
+        connect(maxButton_, &QPushButton::clicked, this, &TitleBar::toggleMaximize);
+        connect(closeButton_, &QPushButton::clicked, window_, &QMainWindow::close);
+        layout->addWidget(minButton_);
+        layout->addWidget(maxButton_);
+        layout->addWidget(closeButton_);
+    }
+    void setMaximizedIcon(bool maximized) {
+        maxButton_->setIcon(makeIcon(maximized ? SVG_RESTORE : SVG_MAXIMIZE, 12));
+    }
+protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            dragStart_ = event->globalPosition().toPoint();
+            dragOrigin_ = window_->pos();
+            event->accept();
+        }
+    }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if (dragStart_.isNull() || !(event->buttons() & Qt::LeftButton)) return;
+        const QPoint global = event->globalPosition().toPoint();
+        if ((global - dragStart_).manhattanLength() < 5) return;
+        if (window_->isMaximized()) {
+            const double ratio = qBound(0.0, double(global.x() - window_->geometry().x()) / qMax(1, window_->width()), 1.0);
+            window_->showNormal();
+            window_->move(global.x() - int(ratio * window_->width()), global.y() - height() / 2);
+            dragStart_ = global;
+            dragOrigin_ = window_->pos();
+            return;
+        }
+        window_->move(dragOrigin_ + global - dragStart_);
+        event->accept();
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { dragStart_ = {}; }
+    void mouseDoubleClickEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) toggleMaximize();
+    }
+private slots:
+    void toggleMaximize() {
+        if (window_->isMaximized()) window_->showNormal();
+        else window_->showMaximized();
+    }
+private:
+    QPushButton *makeButton(const QString &svg, const QString &name) {
+        auto *button = new QPushButton(this);
+        button->setObjectName(name);
+        button->setFixedSize(46, 34);
+        button->setIcon(makeIcon(svg, 12));
+        button->setIconSize(QSize(12, 12));
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        return button;
+    }
+    QMainWindow *window_;
+    QPushButton *minButton_ = nullptr;
+    QPushButton *maxButton_ = nullptr;
+    QPushButton *closeButton_ = nullptr;
+    QPoint dragStart_;
+    QPoint dragOrigin_;
+};
+
+class AddChannelModal : public QWidget {
+    Q_OBJECT
+public:
+    explicit AddChannelModal(QWidget *parent = nullptr) : QWidget(parent) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setFocusPolicy(Qt::StrongFocus);
+        auto *root = new QVBoxLayout(this);
+        root->setContentsMargins(0, 0, 0, 0);
+        root->setSpacing(0);
+        root->addStretch();
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->addStretch();
+        card_ = new QWidget(this);
+        card_->setObjectName(QStringLiteral("modalCard"));
+        card_->setFixedWidth(380);
+        card_->setAttribute(Qt::WA_StyledBackground, true);
+        auto *cardLayout = new QVBoxLayout(card_);
+        cardLayout->setContentsMargins(20, 20, 20, 20);
+        cardLayout->setSpacing(14);
+        auto *header = new QHBoxLayout;
+        header->setContentsMargins(0, 0, 0, 0);
+        header->setSpacing(0);
+        auto *title = new QLabel(QStringLiteral("Добавить канал"), card_);
+        title->setObjectName(QStringLiteral("modalTitle"));
+        title->setStyleSheet(QStringLiteral("background: transparent;"));
+        header->addWidget(title);
+        header->addStretch();
+        auto *close = new QPushButton(card_);
+        close->setObjectName(QStringLiteral("modalCloseBtn"));
+        close->setFixedSize(26, 26);
+        close->setIcon(makeIcon(SVG_CLOSE, 12));
+        close->setIconSize(QSize(12, 12));
+        close->setFocusPolicy(Qt::NoFocus);
+        close->setCursor(Qt::PointingHandCursor);
+        connect(close, &QPushButton::clicked, this, &AddChannelModal::cancelled);
+        header->addWidget(close);
+        cardLayout->addLayout(header);
+        input_ = new QLineEdit(card_);
+        input_->setObjectName(QStringLiteral("modalInput"));
+        input_->setPlaceholderText(QStringLiteral("Ссылка на Twitch или Kick..."));
+        input_->setFixedHeight(38);
+        connect(input_, &QLineEdit::returnPressed, this, &AddChannelModal::submit);
+        input_->installEventFilter(this);
+        cardLayout->addWidget(input_);
+        auto *buttons = new QHBoxLayout;
+        buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->setSpacing(10);
+        buttons->addStretch();
+        auto *cancel = new QPushButton(QStringLiteral("Отмена"), card_);
+        cancel->setObjectName(QStringLiteral("modalCancelBtn"));
+        cancel->setFixedHeight(34);
+        cancel->setCursor(Qt::PointingHandCursor);
+        cancel->setFocusPolicy(Qt::NoFocus);
+        connect(cancel, &QPushButton::clicked, this, &AddChannelModal::cancelled);
+        buttons->addWidget(cancel);
+        auto *add = new QPushButton(QStringLiteral("Добавить"), card_);
+        add->setObjectName(QStringLiteral("modalAddBtn"));
+        add->setFixedHeight(34);
+        add->setCursor(Qt::PointingHandCursor);
+        add->setFocusPolicy(Qt::NoFocus);
+        connect(add, &QPushButton::clicked, this, &AddChannelModal::submit);
+        buttons->addWidget(add);
+        cardLayout->addLayout(buttons);
+        row->addWidget(card_);
+        row->addStretch();
+        root->addLayout(row);
+        root->addStretch();
+    }
+    void openModal() {
+        input_->clear();
+        show();
+        raise();
+        activateWindow();
+        input_->setFocus(Qt::OtherFocusReason);
+    }
+    void closeModal() { hide(); }
+
+signals:
+    void submitted(const QString &value);
+    void cancelled();
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor(14, 14, 16, 184));
+    }
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (object == input_ && event->type() == QEvent::KeyPress) {
+            auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Escape) {
+                emit cancelled();
+                return true;
+            }
+        }
+        return QWidget::eventFilter(object, event);
+    }
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && !card_->geometry().contains(event->pos())) emit cancelled();
+    }
+private slots:
+    void submit() {
+        const QString value = input_->text().trimmed();
+        if (!value.isEmpty()) emit submitted(value);
+    }
+private:
+    QWidget *card_ = nullptr;
+    QLineEdit *input_ = nullptr;
+};
+
+class PlayPauseBadge : public QWidget {
+    Q_OBJECT
+public:
+    PlayPauseBadge() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowStaysOnTopHint) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_ShowWithoutActivating, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAttribute(Qt::WA_NativeWindow, true);
+        setFixedSize(72, 72);
+        animation_ = new QPropertyAnimation(this, "windowOpacity", this);
+        animation_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(animation_, &QPropertyAnimation::finished, this, &QWidget::hide);
+    }
+    void showPersistent(const QString &svg, const QPoint &center) {
+        animation_->stop();
+        iconSvg_ = svg;
+        move(center.x() - 36, center.y() - 36);
+        setWindowOpacity(1.0);
+        update();
+        show();
+        raise();
+    }
+    void showFade(const QString &svg, const QPoint &center, int duration = 450) {
+        animation_->stop();
+        iconSvg_ = svg;
+        move(center.x() - 36, center.y() - 36);
+        setWindowOpacity(1.0);
+        update();
+        show();
+        raise();
+        animation_->setDuration(duration);
+        animation_->setStartValue(1.0);
+        animation_->setEndValue(0.0);
+        animation_->start();
+    }
+    void hideNow() {
+        animation_->stop();
+        hide();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (iconSvg_.isEmpty()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(QColor(24, 24, 27, 199));
+        painter.setPen(Qt::NoPen);
+        painter.drawEllipse(0, 0, 72, 72);
+        QSvgRenderer renderer(iconSvg_.toUtf8());
+        renderer.render(&painter, QRect(21, 21, 30, 30));
+    }
+private:
+    QString iconSvg_;
+    QPropertyAnimation *animation_ = nullptr;
+};
+
+class VideoOverlay : public QWidget {
+    Q_OBJECT
+public:
+    explicit VideoOverlay(QWidget *owner = nullptr) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_ShowWithoutActivating, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        timer_ = new QTimer(this);
+        timer_->setInterval(30);
+        connect(timer_, &QTimer::timeout, this, [this] { angle_ = (angle_ + 10) % 360; update(); });
+        clickTimer_ = new QTimer(this);
+        clickTimer_->setSingleShot(true);
+        clickTimer_->setInterval(QApplication::doubleClickInterval());
+        connect(clickTimer_, &QTimer::timeout, this, &VideoOverlay::clicked);
+    }
+    QString state() const { return state_; }
+    void setState(const QString &state, const QString &text = {}) {
+        state_ = state;
+        text_ = text;
+        if (state_ == QStringLiteral("loading")) timer_->start();
+        else timer_->stop();
+        update();
+    }
+
+signals:
+    void clicked();
+    void doubleClicked();
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && !clickTimer_->isActive()) clickTimer_->start();
+    }
+    void mouseDoubleClickEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            clickTimer_->stop();
+            emit doubleClicked();
+        }
+    }
+    void paintEvent(QPaintEvent *) override {
+        if (state_.isEmpty()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (state_ == QStringLiteral("playing")) {
+            painter.fillRect(rect(), QColor(0, 0, 0, 1));
+        } else if (state_ == QStringLiteral("loading")) {
+            painter.fillRect(rect(), Qt::black);
+            const int w = width();
+            const int h = height();
+            if (w < 80 || h < 120) return;
+            const int size = 64;
+            const int cx = w / 2;
+            const int cy = h / 2 - 20;
+            const QRect spinner(cx - size / 2, cy - size / 2, size, size);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(42, 42, 46), 4));
+            painter.drawEllipse(spinner);
+            QPen pen(QColor(145, 71, 255), 4);
+            pen.setCapStyle(Qt::RoundCap);
+            painter.setPen(pen);
+            painter.drawArc(spinner, -angle_ * 16, 90 * 16);
+            painter.setPen(QColor(173, 173, 184));
+            QFont font = painter.font();
+            font.setPointSize(11);
+            painter.setFont(font);
+            painter.drawText(QRect(0, cy + size / 2 + 18, w, 30), Qt::AlignCenter, QStringLiteral("Загрузка..."));
+        } else if (state_ == QStringLiteral("stopped")) {
+            painter.fillRect(rect(), QColor(0, 0, 0, 1));
+            const QString text = text_.isEmpty() ? QStringLiteral("Остановлено") : text_;
+            QFont font = painter.font();
+            font.setPointSize(14);
+            font.setBold(true);
+            painter.setFont(font);
+            const int textWidth = painter.fontMetrics().horizontalAdvance(text);
+            const int pillWidth = qMax(textWidth + 60, 120);
+            const QRect pill((width() - pillWidth) / 2, (height() - 48) / 2, pillWidth, 48);
+            painter.setBrush(QColor(24, 24, 27, 220));
+            painter.setPen(Qt::NoPen);
+            painter.drawRoundedRect(pill, 24, 24);
+            painter.setPen(QColor(239, 239, 241));
+            painter.drawText(pill, Qt::AlignCenter, text);
+        }
+    }
+private:
+    QString state_;
+    QString text_;
+    int angle_ = 0;
+    QTimer *timer_ = nullptr;
+    QTimer *clickTimer_ = nullptr;
+};
+
+class MainWindow : public QMainWindow {
+public:
+    explicit MainWindow() {
+        setWindowFlags(Qt::FramelessWindowHint);
+        setWindowTitle(QStringLiteral("Twitch VLC Viewer"));
+        resize(1280, 760);
+        setMinimumSize(900, 540);
+        configPath_ = QDir(appDirectory()).filePath(QStringLiteral("channels.json"));
+        channels_ = loadChannels();
+        network_ = new QNetworkAccessManager(this);
+        initializeVlc();
+        buildUi();
+        setStyleSheet(APP_STYLE);
+        populateChannels();
+        overlay_ = new VideoOverlay(this);
+        overlay_->setState({});
+        connect(overlay_, &VideoOverlay::clicked, this, [this] { onOverlayClicked(); });
+        connect(overlay_, &VideoOverlay::doubleClicked, this, [this] { onOverlayDoubleClicked(); });
+        badge_ = new PlayPauseBadge;
+        modal_ = new AddChannelModal(this);
+        modal_->hide();
+        connect(modal_, &AddChannelModal::submitted, this, [this](const QString &raw) { addChannelFromUrl(raw); closeAddModal(); });
+        connect(modal_, &AddChannelModal::cancelled, this, [this] { closeAddModal(); });
+        qApp->installEventFilter(this);
+        videoFrame_->installEventFilter(this);
+        geoTimer_ = new QTimer(this);
+        geoTimer_->setInterval(16);
+        connect(geoTimer_, &QTimer::timeout, this, [this] { updateOverlayGeometry(); });
+        geoTimer_->start();
+        badgeTimer_ = new QTimer(this);
+        badgeTimer_->setInterval(50);
+        connect(badgeTimer_, &QTimer::timeout, this, [this] { syncBadgePosition(); });
+        playbackTimer_ = new QTimer(this);
+        playbackTimer_->setInterval(200);
+        connect(playbackTimer_, &QTimer::timeout, this, [this] { checkPlaybackStarted(); });
+        barAnimation_ = new QPropertyAnimation(controlBar_, "maximumHeight", this);
+        barAnimation_->setDuration(220);
+        barAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(barAnimation_, &QPropertyAnimation::finished, this, [this] { onBarAnimationFinished(); });
+        controlBar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        controlBar_->setMinimumHeight(0);
+        controlBar_->setMaximumHeight(0);
+        controlBar_->hide();
+        sidebarAnimation_ = new QVariantAnimation(this);
+        sidebarAnimation_->setDuration(200);
+        sidebarAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(sidebarAnimation_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) { applySidebarWidth(value); });
+        for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
+    }
+
+    bool isReady() const { return vlc_ != nullptr && player_ != nullptr; }
+
+    ~MainWindow() override {
+        stopPlayer();
+        if (vlc_) { libvlc_release(vlc_); vlc_ = nullptr; }
+    }
+
+protected:
+    void changeEvent(QEvent *event) override {
+        if (event->type() == QEvent::WindowStateChange) {
+            titleBar_->setMaximizedIcon(isMaximized());
+            if (isMinimized()) {
+                hideBadge();
+                if (modalOpen_) modal_->hide();
+            } else {
+                QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+                if (modalOpen_) syncModalGeometry();
+            }
+        } else if (event->type() == QEvent::ActivationChange) {
+            if (!isActiveWindow()) {
+                if (overlay_ && overlay_->isVisible()) overlay_->hide();
+            } else {
+                QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+            }
+        }
+        QMainWindow::changeEvent(event);
+    }
+    void moveEvent(QMoveEvent *event) override {
+        QMainWindow::moveEvent(event);
+        if (modalOpen_) syncModalGeometry();
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        QMainWindow::resizeEvent(event);
+        if (modalOpen_) syncModalGeometry();
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+    }
+    bool eventFilter(QObject *object, QEvent *event) override {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::KeyPress) {
+            auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Escape) {
+                if (modalOpen_) { closeAddModal(); return true; }
+                if (isFullScreen()) { toggleFullscreen(); return true; }
+            }
+        } else if (type == QEvent::MouseButtonPress) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton && isActiveWindow() && !isMaximized() && !isFullScreen() && !modalOpen_) {
+                if (!qobject_cast<QPushButton *>(qobject_cast<QWidget *>(object)) &&
+                    !qobject_cast<QComboBox *>(qobject_cast<QWidget *>(object)) &&
+                    !qobject_cast<QLineEdit *>(qobject_cast<QWidget *>(object)) &&
+                    !qobject_cast<QSlider *>(qobject_cast<QWidget *>(object))) {
+                    const QPoint global = mouse->globalPosition().toPoint();
+                    const QRect geometry = this->geometry();
+                    constexpr int edge = 5;
+                    Qt::Edges edges;
+                    if (global.x() >= geometry.x() && global.x() <= geometry.x() + edge) edges |= Qt::LeftEdge;
+                    else if (global.x() <= geometry.right() && global.x() >= geometry.right() - edge) edges |= Qt::RightEdge;
+                    if (global.y() >= geometry.y() && global.y() <= geometry.y() + edge) edges |= Qt::TopEdge;
+                    else if (global.y() <= geometry.bottom() && global.y() >= geometry.bottom() - edge) edges |= Qt::BottomEdge;
+                    if (edges != Qt::Edges()) {
+                        if (windowHandle()) { windowHandle()->startSystemResize(edges); return true; }
+                    }
+                }
+            }
+        } else if (type == QEvent::MouseButtonDblClick && object == videoFrame_ && !modalOpen_) {
+            toggleFullscreen();
+            return true;
+        }
+        return QMainWindow::eventFilter(object, event);
+    }
+    void showEvent(QShowEvent *event) override {
+        QMainWindow::showEvent(event);
+        if (!attached_ && player_ && videoFrame_) {
+            libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(videoFrame_->winId()));
+            attached_ = true;
+        }
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
+    }
+    void closeEvent(QCloseEvent *event) override {
+        closing_ = true;
+        ++sessionId_;
+        if (playbackTimer_) playbackTimer_->stop();
+        if (geoTimer_) geoTimer_->stop();
+        if (badgeTimer_) badgeTimer_->stop();
+        hideBadge();
+        killCurrentResolver();
+        if (barAnimation_) barAnimation_->stop();
+        if (sidebarAnimation_) sidebarAnimation_->stop();
+        if (modal_) { modal_->hide(); modal_->close(); }
+        removeModalBlur();
+        const auto replies = findChildren<QNetworkReply *>();
+        for (QNetworkReply *reply : replies) reply->abort();
+        stopPlayer();
+        if (vlc_) {
+            libvlc_release(vlc_);
+            vlc_ = nullptr;
+        }
+        if (overlay_) overlay_->close();
+        if (badge_) badge_->close();
+        QMainWindow::closeEvent(event);
+    }
+
+private:
+    void initializeVlc() {
+        const QString appDir = appDirectory();
+        const QString vlcDir = QDir(appDir).filePath(QStringLiteral("vlc"));
+        const std::wstring vlcWide = QDir::toNativeSeparators(vlcDir).toStdWString();
+        SetDllDirectoryW(vlcWide.c_str());
+        const QString pluginPath = QDir(vlcDir).filePath(QStringLiteral("plugins"));
+        _wputenv_s(L"VLC_PLUGIN_PATH", QDir::toNativeSeparators(pluginPath).toStdWString().c_str());
+        const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
+        vlc_ = libvlc_new(3, args);
+        if (vlc_) player_ = libvlc_media_player_new(vlc_);
+    }
+
+    void buildUi() {
+        auto *central = new QWidget(this);
+        auto *root = new QVBoxLayout(central);
+        root->setContentsMargins(0, 0, 0, 0);
+        root->setSpacing(0);
+        titleBar_ = new TitleBar(this);
+        root->addWidget(titleBar_);
+        auto *body = new QWidget(central);
+        auto *bodyLayout = new QHBoxLayout(body);
+        bodyLayout->setContentsMargins(0, 0, 0, 0);
+        bodyLayout->setSpacing(0);
+        sidebar_ = new QWidget(body);
+        sidebar_->setObjectName(QStringLiteral("sidebar"));
+        sidebar_->setMinimumWidth(280);
+        sidebar_->setMaximumWidth(280);
+        auto *sideLayout = new QVBoxLayout(sidebar_);
+        sideLayout->setContentsMargins(0, 0, 0, 0);
+        sideLayout->setSpacing(0);
+        sidebarHeader_ = new QWidget(sidebar_);
+        sidebarHeaderLayout_ = new QHBoxLayout(sidebarHeader_);
+        sidebarHeaderLayout_->setContentsMargins(16, 12, 8, 6);
+        sidebarHeaderLayout_->setSpacing(4);
+        sidebarTitle_ = new QLabel(QStringLiteral("КАНАЛЫ"), sidebarHeader_);
+        sidebarTitle_->setObjectName(QStringLiteral("sectionLabel"));
+        sidebarHeaderLayout_->addWidget(sidebarTitle_);
+        sidebarHeaderLayout_->addStretch();
+        sidebarToggleButton_ = new QPushButton(sidebarHeader_);
+        sidebarToggleButton_->setObjectName(QStringLiteral("sidebarToggleBtn"));
+        sidebarToggleButton_->setFixedSize(28, 28);
+        sidebarToggleButton_->setCursor(Qt::PointingHandCursor);
+        sidebarToggleButton_->setFocusPolicy(Qt::NoFocus);
+        sidebarToggleButton_->setIcon(makeIcon(SVG_CHEVRON_LEFT, 16));
+        sidebarToggleButton_->setIconSize(QSize(16, 16));
+        connect(sidebarToggleButton_, &QPushButton::clicked, this, [this] { toggleSidebar(); });
+        sidebarHeaderLayout_->addWidget(sidebarToggleButton_);
+        sideLayout->addWidget(sidebarHeader_);
+        channelContainer_ = new QWidget(sidebar_);
+        channelContainer_->setObjectName(QStringLiteral("channelContainer"));
+        channelLayout_ = new QVBoxLayout(channelContainer_);
+        channelLayout_->setContentsMargins(6, 4, 6, 4);
+        channelLayout_->setSpacing(6);
+        channelLayout_->addStretch();
+        scroll_ = new QScrollArea(sidebar_);
+        scroll_->setWidgetResizable(true);
+        scroll_->setWidget(channelContainer_);
+        scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        sideLayout->addWidget(scroll_, 1);
+        auto *addRow = new QHBoxLayout;
+        addRow->setContentsMargins(12, 10, 12, 14);
+        addRow->setSpacing(0);
+        addButton_ = new QPushButton(sidebar_);
+        addButton_->setObjectName(QStringLiteral("addButton"));
+        addButton_->setFixedHeight(40);
+        addButton_->setCursor(Qt::PointingHandCursor);
+        addButton_->setIcon(makeIcon(SVG_PLUS, 18));
+        addButton_->setIconSize(QSize(18, 18));
+        addButton_->setFocusPolicy(Qt::NoFocus);
+        connect(addButton_, &QPushButton::clicked, this, [this] { openAddModal(); });
+        addRow->addWidget(addButton_);
+        sideLayout->addLayout(addRow);
+        bodyLayout->addWidget(sidebar_);
+        mainArea_ = new QWidget(body);
+        auto *mainLayout = new QVBoxLayout(mainArea_);
+        mainLayout->setContentsMargins(0, 0, 0, 0);
+        mainLayout->setSpacing(0);
+        videoContainer_ = new QWidget(mainArea_);
+        videoContainer_->setObjectName(QStringLiteral("videoContainer"));
+        videoContainer_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        auto *videoLayout = new QVBoxLayout(videoContainer_);
+        videoLayout->setContentsMargins(0, 0, 0, 0);
+        videoLayout->setSpacing(0);
+        videoFrame_ = new QFrame(videoContainer_);
+        videoFrame_->setObjectName(QStringLiteral("videoFrame"));
+        videoFrame_->setAttribute(Qt::WA_NativeWindow, true);
+        videoFrame_->setAttribute(Qt::WA_DontCreateNativeAncestors, true);
+        videoFrame_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        videoLayout->addWidget(videoFrame_, 1);
+        mainLayout->addWidget(videoContainer_, 1);
+        infoBar_ = new QWidget(mainArea_);
+        infoBar_->setObjectName(QStringLiteral("infoBar"));
+        infoBar_->setFixedHeight(54);
+        auto *infoLayout = new QHBoxLayout(infoBar_);
+        infoLayout->setContentsMargins(12, 8, 12, 8);
+        infoLayout->setSpacing(12);
+        infoAvatar_ = new QLabel(infoBar_);
+        infoAvatar_->setFixedSize(36, 36);
+        infoAvatar_->setAlignment(Qt::AlignCenter);
+        infoAvatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 18px; color: #efeff1; font-size: 14px; font-weight: 700;"));
+        infoLayout->addWidget(infoAvatar_);
+        auto *infoText = new QWidget(infoBar_);
+        infoText->setStyleSheet(QStringLiteral("background: transparent;"));
+        auto *infoTextLayout = new QVBoxLayout(infoText);
+        infoTextLayout->setContentsMargins(0, 0, 0, 0);
+        infoTextLayout->setSpacing(2);
+        infoTitle_ = new ElidedLabel(infoText);
+        infoTitle_->setStyleSheet(QStringLiteral("background: transparent; color: #efeff1; font-size: 13px; font-weight: 600;"));
+        infoTextLayout->addWidget(infoTitle_);
+        auto *metaWidget = new QWidget(infoText);
+        metaWidget->setStyleSheet(QStringLiteral("background: transparent;"));
+        auto *metaLayout = new QHBoxLayout(metaWidget);
+        metaLayout->setContentsMargins(0, 0, 0, 0);
+        metaLayout->setSpacing(4);
+        infoName_ = new QLabel(metaWidget);
+        infoName_->setStyleSheet(QStringLiteral("background: transparent; color: #efeff1; font-size: 12px; font-weight: 600;"));
+        infoSeparator_ = new QLabel(QStringLiteral("•"), metaWidget);
+        infoSeparator_->setStyleSheet(QStringLiteral("background: transparent; color: #adadb8; font-size: 12px;"));
+        infoCategory_ = new QLabel(metaWidget);
+        infoCategory_->setStyleSheet(QStringLiteral("background: transparent; color: #9147ff; font-size: 12px; font-weight: 600;"));
+        metaLayout->addWidget(infoName_);
+        metaLayout->addWidget(infoSeparator_);
+        metaLayout->addWidget(infoCategory_);
+        metaLayout->addStretch();
+        infoTextLayout->addWidget(metaWidget);
+        infoLayout->addWidget(infoText, 1);
+        infoBar_->hide();
+        mainLayout->addWidget(infoBar_);
+        controlBar_ = new QWidget(mainArea_);
+        controlBar_->setObjectName(QStringLiteral("controlsBar"));
+        controlBar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *controlsLayout = new QHBoxLayout(controlBar_);
+        controlsLayout->setContentsMargins(16, 6, 16, 6);
+        controlsLayout->setSpacing(10);
+        playButton_ = new QPushButton(controlBar_);
+        playButton_->setObjectName(QStringLiteral("controlBtn"));
+        playButton_->setFixedSize(38, 38);
+        playButton_->setCursor(Qt::PointingHandCursor);
+        playButton_->setFocusPolicy(Qt::NoFocus);
+        playButton_->setIcon(makeIcon(SVG_PLAY, 20));
+        playButton_->setIconSize(QSize(20, 20));
+        connect(playButton_, &QPushButton::clicked, this, [this] { togglePlay(); });
+        controlsLayout->addWidget(playButton_);
+        volumeButton_ = new QPushButton(controlBar_);
+        volumeButton_->setObjectName(QStringLiteral("controlBtn"));
+        volumeButton_->setFixedSize(32, 32);
+        volumeButton_->setCursor(Qt::PointingHandCursor);
+        volumeButton_->setFocusPolicy(Qt::NoFocus);
+        volumeButton_->setIcon(makeIcon(SVG_VOLUME, 18));
+        volumeButton_->setIconSize(QSize(18, 18));
+        connect(volumeButton_, &QPushButton::clicked, this, [this] { toggleMute(); });
+        controlsLayout->addWidget(volumeButton_);
+        volumeSlider_ = new QSlider(Qt::Horizontal, controlBar_);
+        volumeSlider_->setRange(0, 100);
+        volumeSlider_->setValue(80);
+        volumeSlider_->setFixedWidth(120);
+        volumeSlider_->setFocusPolicy(Qt::NoFocus);
+        connect(volumeSlider_, &QSlider::valueChanged, this, [this](int value) { setVolume(value); });
+        controlsLayout->addWidget(volumeSlider_);
+        controlsLayout->addStretch(1);
+        fullscreenButton_ = new QPushButton(controlBar_);
+        fullscreenButton_->setObjectName(QStringLiteral("controlBtn"));
+        fullscreenButton_->setFixedSize(38, 38);
+        fullscreenButton_->setCursor(Qt::PointingHandCursor);
+        fullscreenButton_->setFocusPolicy(Qt::NoFocus);
+        fullscreenButton_->setIcon(makeIcon(SVG_FULLSCREEN, 18));
+        fullscreenButton_->setIconSize(QSize(18, 18));
+        connect(fullscreenButton_, &QPushButton::clicked, this, [this] { toggleFullscreen(); });
+        controlsLayout->addWidget(fullscreenButton_);
+        mainLayout->addWidget(controlBar_);
+        bodyLayout->addWidget(mainArea_, 1);
+        root->addWidget(body, 1);
+        setCentralWidget(central);
+    }
+
+    QVector<ChannelEntry> loadChannels() const {
+        QFile file(configPath_);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+            if (document.isArray() && !document.array().isEmpty()) {
+                QVector<ChannelEntry> result;
+                for (const QJsonValue &value : document.array()) {
+                    if (!value.isObject()) continue;
+                    const QJsonObject object = value.toObject();
+                    ChannelEntry entry;
+                    entry.url = object.value(QStringLiteral("url")).toString();
+                    entry.name = parseChannelName(entry.url);
+                    if (entry.name.isEmpty()) entry.name = object.value(QStringLiteral("name")).toString(entry.url);
+                    entry.quality = object.value(QStringLiteral("quality")).toString(QStringLiteral("best"));
+                    result.push_back(entry);
+                }
+                if (!result.isEmpty()) return result;
+            }
+        }
+        return {{QStringLiteral("dunduk"), QStringLiteral("https://www.twitch.tv/dunduk"), QStringLiteral("best")}};
+    }
+
+    void saveChannels() const {
+        QJsonArray array;
+        for (const ChannelEntry &entry : channels_) {
+            QJsonObject object;
+            object.insert(QStringLiteral("name"), entry.name);
+            object.insert(QStringLiteral("url"), entry.url);
+            object.insert(QStringLiteral("quality"), entry.quality);
+            array.append(object);
+        }
+        QFile file(configPath_);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write(QJsonDocument(array).toJson(QJsonDocument::Indented));
+    }
+
+    void populateChannels() {
+        while (channelLayout_->count() > 1) {
+            QLayoutItem *item = channelLayout_->takeAt(0);
+            if (item->widget()) item->widget()->deleteLater();
+            delete item;
+        }
+        channelCards_.clear();
+        for (const ChannelEntry &entry : channels_) {
+            auto *card = new ChannelCard(entry, channelContainer_);
+            connect(card, &ChannelCard::playRequested, this, [this](const QString &url) { startStream(url); });
+            connect(card, &ChannelCard::deleteRequested, this, [this](const QString &url) { deleteChannel(url); });
+            connect(card, &ChannelCard::qualityChanged, this, [this](const QString &url, const QString &quality) { onChannelQuality(url, quality); });
+            if (currentUrl_ == entry.url) card->setActive(true);
+            if (metadata_.contains(entry.url)) card->applyMetadata(metadata_.value(entry.url));
+            if (sidebarCollapsed_) card->setCompact(true);
+            channelLayout_->insertWidget(channelLayout_->count() - 1, card);
+            channelCards_.insert(entry.url, card);
+        }
+    }
+
+    void deleteChannel(const QString &url) {
+        channels_.erase(std::remove_if(channels_.begin(), channels_.end(), [&url](const ChannelEntry &entry) { return entry.url == url; }), channels_.end());
+        saveChannels();
+        metadata_.remove(url);
+        metadataInflight_.remove(url);
+        if (currentUrl_ == url) {
+            currentUrl_.clear();
+            ++sessionId_;
+            playbackTimer_->stop();
+            playbackStarted_ = false;
+            loading_ = false;
+            paused_ = false;
+            hideBadge();
+            killCurrentResolver();
+            infoBar_->hide();
+            stopPlayer();
+            overlay_->setState({});
+            overlay_->hide();
+            setLoading(false);
+            animateControls(false);
+        }
+        populateChannels();
+    }
+
+    void onChannelQuality(const QString &url, const QString &quality) {
+        for (ChannelEntry &entry : channels_) {
+            if (entry.url == url) { entry.quality = quality; break; }
+        }
+        saveChannels();
+        if (currentUrl_ == url) startStream(url);
+    }
+
+    QString qualityForUrl(const QString &url) const {
+        for (const ChannelEntry &entry : channels_) if (entry.url == url) return entry.quality;
+        return QStringLiteral("best");
+    }
+
+    void addChannelFromUrl(QString raw) {
+        raw = raw.trimmed();
+        if (raw.isEmpty()) return;
+        if (!raw.startsWith(QStringLiteral("http"), Qt::CaseInsensitive)) raw.prepend(QStringLiteral("https://"));
+        while (raw.endsWith('/')) raw.chop(1);
+        const QString name = parseChannelName(raw).isEmpty() ? raw : parseChannelName(raw);
+        for (const ChannelEntry &entry : channels_) if (entry.url.compare(raw, Qt::CaseInsensitive) == 0) return;
+        channels_.push_back({name, raw, QStringLiteral("best")});
+        saveChannels();
+        populateChannels();
+        requestMetadata(raw);
+    }
+
+    void toggleSidebar() {
+        sidebarCollapsed_ = !sidebarCollapsed_;
+        sidebarToggleButton_->setIcon(makeIcon(sidebarCollapsed_ ? SVG_CHEVRON_RIGHT : SVG_CHEVRON_LEFT, 16));
+        for (ChannelCard *card : channelCards_) card->setCompact(sidebarCollapsed_);
+        sidebarTitle_->hide();
+        sidebarToggleButton_->hide();
+        while (sidebarHeaderLayout_->count()) delete sidebarHeaderLayout_->takeAt(0);
+        if (sidebarCollapsed_) {
+            sidebarHeaderLayout_->setContentsMargins(0, 12, 0, 6);
+            sidebarHeaderLayout_->addStretch();
+            sidebarHeaderLayout_->addWidget(sidebarToggleButton_, 0, Qt::AlignCenter);
+            sidebarHeaderLayout_->addStretch();
+        } else {
+            sidebarHeaderLayout_->setContentsMargins(16, 12, 8, 6);
+            sidebarHeaderLayout_->addWidget(sidebarTitle_);
+            sidebarHeaderLayout_->addStretch();
+            sidebarHeaderLayout_->addWidget(sidebarToggleButton_);
+            sidebarTitle_->show();
+        }
+        sidebarToggleButton_->show();
+        sidebarAnimation_->stop();
+        sidebarAnimation_->setStartValue(sidebar_->width());
+        sidebarAnimation_->setEndValue(sidebarCollapsed_ ? 64 : 280);
+        sidebarAnimation_->start();
+    }
+
+    void applySidebarWidth(const QVariant &value) {
+        const int width = value.toInt();
+        sidebar_->setMinimumWidth(width);
+        sidebar_->setMaximumWidth(width);
+    }
+
+    void applyModalBlur() {
+        removeModalBlur();
+        const QList<QWidget *> targets = {sidebar_, titleBar_, infoBar_, controlBar_};
+        for (QWidget *widget : targets) {
+            auto *effect = new QGraphicsBlurEffect(widget);
+            effect->setBlurRadius(12);
+            widget->setGraphicsEffect(effect);
+            blurEffects_.insert(widget, effect);
+        }
+    }
+
+    void removeModalBlur() {
+        for (auto it = blurEffects_.begin(); it != blurEffects_.end(); ++it) {
+            if (it.key()) it.key()->setGraphicsEffect(nullptr);
+        }
+        blurEffects_.clear();
+    }
+
+    void syncModalGeometry() {
+        if (modal_ && modal_->isVisible()) modal_->setGeometry(rect());
+    }
+
+    void openAddModal() {
+        if (modalOpen_) return;
+        modalOpen_ = true;
+        applyModalBlur();
+        hideBadge();
+        if (overlay_->isVisible()) overlay_->hide();
+        modal_->setGeometry(rect());
+        modal_->openModal();
+    }
+
+    void closeAddModal() {
+        if (!modalOpen_ && !modal_->isVisible()) return;
+        modal_->hide();
+        removeModalBlur();
+        modalOpen_ = false;
+        if (!currentUrl_.isEmpty()) {
+            QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
+            if (paused_) QTimer::singleShot(50, this, [this] { showPauseBadge(); });
+        }
+    }
+
+    void setLoading(bool loading) {
+        playButton_->setEnabled(!loading);
+        volumeButton_->setEnabled(!loading);
+        volumeSlider_->setEnabled(!loading);
+        fullscreenButton_->setEnabled(!loading);
+    }
+
+    void updateInfoBar() {
+        if (currentUrl_.isEmpty()) { infoBar_->hide(); return; }
+        const ChannelMeta meta = metadata_.value(currentUrl_);
+        const QString name = !parseChannelName(currentUrl_).isEmpty() ? parseChannelName(currentUrl_) : (!meta.name.isEmpty() ? meta.name : currentUrl_);
+        QString title = meta.title;
+        const QString category = meta.category;
+        if (title.isEmpty()) title = meta.isLive ? QStringLiteral("Прямой эфир") : (meta.name.isEmpty() ? QStringLiteral("Офлайн") : QStringLiteral("Без названия"));
+        if (!meta.avatar36.isNull()) {
+            infoAvatar_->setPixmap(meta.avatar36);
+            infoAvatar_->setText({});
+        } else {
+            infoAvatar_->setPixmap({});
+            infoAvatar_->setText(name.trimmed().left(1).toUpper().isEmpty() ? QStringLiteral("?") : name.trimmed().left(1).toUpper());
+        }
+        infoTitle_->setFullText(title);
+        infoName_->setText(name);
+        if (!category.isEmpty()) {
+            infoSeparator_->show();
+            infoCategory_->setText(category);
+            infoCategory_->show();
+        } else {
+            infoSeparator_->hide();
+            infoCategory_->hide();
+        }
+    }
+
+    void requestBytes(const QString &url, std::function<void(QByteArray)> callback) {
+        QNetworkRequest request{QUrl(url)};
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
+        request.setTransferTimeout(6000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        QNetworkReply *reply = network_->get(request);
+        connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
+            QByteArray bytes;
+            if (reply->error() == QNetworkReply::NoError) bytes = reply->readAll();
+            reply->deleteLater();
+            callback(bytes);
+        });
+    }
+
+    void requestText(const QString &url, std::function<void(QString)> callback) {
+        requestBytes(url, [callback = std::move(callback)](const QByteArray &bytes) mutable {
+            callback(QString::fromUtf8(bytes).trimmed());
+        });
+    }
+
+    void finishMetadata(const QString &url, ChannelMeta meta) {
+        auto complete = [this, url, meta](const QByteArray &bytes) mutable {
+            if (closing_) return;
+            if (!bytes.isEmpty()) {
+                meta.avatar32 = circularPixmap(bytes, 32);
+                meta.avatar36 = circularPixmap(bytes, 36);
+            }
+            metadata_.insert(url, meta);
+            metadataInflight_.remove(url);
+            if (channelCards_.contains(url)) channelCards_.value(url)->applyMetadata(meta);
+            if (currentUrl_ == url) updateInfoBar();
+        };
+        if (!meta.avatarUrl.isEmpty()) requestBytes(meta.avatarUrl, complete);
+        else complete({});
+    }
+
+    void fetchTwitchFallback(const QString &url, ChannelMeta meta, int step) {
+        if (closing_) return;
+        if (step == 0 && meta.avatarUrl.isEmpty()) {
+            requestText(QStringLiteral("https://decapi.me/twitch/avatar/%1").arg(meta.name), [this, url, meta](const QString &value) mutable {
+                if (value.startsWith(QStringLiteral("http"))) meta.avatarUrl = value;
+                fetchTwitchFallback(url, meta, 1);
+            });
+            return;
+        }
+        if (step <= 1 && meta.title.isEmpty()) {
+            requestText(QStringLiteral("https://decapi.me/twitch/title/%1").arg(meta.name), [this, url, meta](const QString &value) mutable {
+                if (!value.isEmpty() && !value.contains(QStringLiteral("not"), Qt::CaseInsensitive)) {
+                    meta.title = value;
+                    meta.isLive = true;
+                }
+                fetchTwitchFallback(url, meta, 2);
+            });
+            return;
+        }
+        if (step <= 2 && meta.category.isEmpty()) {
+            requestText(QStringLiteral("https://decapi.me/twitch/game/%1").arg(meta.name), [this, url, meta](const QString &value) mutable {
+                if (!value.isEmpty() && !value.contains(QStringLiteral("not"), Qt::CaseInsensitive)) {
+                    meta.category = value;
+                    meta.isLive = true;
+                }
+                finishMetadata(url, meta);
+            });
+            return;
+        }
+        finishMetadata(url, meta);
+    }
+
+    void requestMetadata(const QString &url) {
+        if (url.isEmpty() || closing_ || metadataInflight_.contains(url)) return;
+        metadataInflight_.insert(url);
+        ChannelMeta meta;
+        meta.name = parseChannelName(url);
+        if (url.contains(QStringLiteral("twitch.tv"), Qt::CaseInsensitive)) {
+            QJsonObject payload;
+            const QString query = QStringLiteral("query { user(login: \"%1\") { profileImageURL(width: 70) stream { title game { name } } } }").arg(meta.name);
+            payload.insert(QStringLiteral("query"), query);
+            QNetworkRequest request(QUrl(QStringLiteral("https://gql.twitch.tv/gql")));
+            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            request.setRawHeader("Client-Id", "kimne78kx3ncx6brgo4mv6wki5h1ko");
+            request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
+            request.setTransferTimeout(6000);
+            auto *reply = network_->post(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+            connect(reply, &QNetworkReply::finished, this, [this, reply, url, meta]() mutable {
+                if (closing_) { reply->deleteLater(); return; }
+                if (reply->error() == QNetworkReply::NoError) {
+                    const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+                    const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+                    const QJsonObject user = data.value(QStringLiteral("user")).toObject();
+                    meta.avatarUrl = user.value(QStringLiteral("profileImageURL")).toString();
+                    const QJsonObject stream = user.value(QStringLiteral("stream")).toObject();
+                    if (!stream.isEmpty()) {
+                        meta.isLive = true;
+                        meta.title = stream.value(QStringLiteral("title")).toString();
+                        meta.category = stream.value(QStringLiteral("game")).toObject().value(QStringLiteral("name")).toString();
+                    }
+                }
+                reply->deleteLater();
+                fetchTwitchFallback(url, meta, 0);
+            });
+        } else if (url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)) {
+            fetchKick(url, meta, false);
+        } else {
+            finishMetadata(url, meta);
+        }
+    }
+
+    void fetchKick(const QString &url, ChannelMeta meta, bool fallback) {
+        const QString endpoint = QStringLiteral("https://kick.com/api/v%1/channels/%2").arg(fallback ? 1 : 2).arg(meta.name);
+        QNetworkRequest request{QUrl(endpoint)};
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
+        request.setTransferTimeout(6000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        auto *reply = network_->get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, meta, fallback]() mutable {
+            if (closing_) { reply->deleteLater(); return; }
+            if (reply->error() != QNetworkReply::NoError) {
+                reply->deleteLater();
+                if (!fallback) fetchKick(url, meta, true);
+                else finishMetadata(url, meta);
+                return;
+            }
+            const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+            reply->deleteLater();
+            const QJsonObject user = root.value(QStringLiteral("user")).toObject();
+            meta.avatarUrl = user.value(QStringLiteral("profile_pic")).toString();
+            if (meta.avatarUrl.isEmpty()) meta.avatarUrl = user.value(QStringLiteral("profilepic")).toString();
+            if (meta.avatarUrl.isEmpty()) meta.avatarUrl = root.value(QStringLiteral("profile_pic")).toString();
+            const QJsonObject live = root.value(QStringLiteral("livestream")).toObject();
+            if (!live.isEmpty()) {
+                meta.isLive = true;
+                meta.title = live.value(QStringLiteral("session_title")).toString();
+                const QJsonArray categories = live.value(QStringLiteral("categories")).toArray();
+                if (!categories.isEmpty()) meta.category = categories.first().toObject().value(QStringLiteral("name")).toString();
+            }
+            finishMetadata(url, meta);
+        });
+    }
+
+    void startStream(const QString &url) {
+        if (closing_) return;
+        if (modalOpen_) closeAddModal();
+        ++sessionId_;
+        const int session = sessionId_;
+        currentUrl_ = url;
+        currentQuality_ = qualityForUrl(url);
+        playbackStarted_ = false;
+        loading_ = true;
+        paused_ = false;
+        playbackTimer_->stop();
+        hideBadge();
+        killCurrentResolver();
+        requestMetadata(url);
+        for (auto it = channelCards_.begin(); it != channelCards_.end(); ++it) it.value()->setActive(it.key() == url);
+        updateInfoBar();
+        infoBar_->show();
+        overlay_->setState(QStringLiteral("loading"));
+        updateOverlayGeometry();
+        overlay_->show();
+        overlay_->raise();
+        animateControls(false);
+        setLoading(true);
+        stopPlayer();
+        if (session != sessionId_ || closing_) return;
+        QString executable = findStreamlinkExecutable();
+        if (executable.isEmpty()) {
+            onStreamError(QStringLiteral("streamlink не найден. Положите Streamlink в tools/streamlink или добавьте его в PATH."), session);
+            return;
+        }
+        if (resolverTimer_) { resolverTimer_->stop(); resolverTimer_->deleteLater(); resolverTimer_ = nullptr; }
+        resolver_ = new QProcess(this);
+        resolver_->setProgram(executable);
+        resolver_->setArguments({QStringLiteral("--stream-url"), url, streamlinkQuality(currentQuality_)});
+        resolver_->setProcessChannelMode(QProcess::SeparateChannels);
+        resolverTimer_ = new QTimer(this);
+        resolverTimer_->setSingleShot(true);
+        connect(resolverTimer_, &QTimer::timeout, this, [this, session] {
+            if (resolver_ && resolver_->state() != QProcess::NotRunning) {
+                resolver_->kill();
+                onStreamError(QStringLiteral("Таймаут streamlink (30с)"), session);
+            }
+        });
+        connect(resolver_, &QProcess::finished, this, [this, session](int exitCode, QProcess::ExitStatus) {
+            if (session != sessionId_ || closing_ || !resolver_) return;
+            resolverTimer_->stop();
+            const QString out = QString::fromUtf8(resolver_->readAllStandardOutput()).trimmed();
+            const QString error = QString::fromUtf8(resolver_->readAllStandardError()).trimmed();
+            const QString streamUrl = out.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
+            resolver_->deleteLater();
+            resolver_ = nullptr;
+            if (exitCode != 0) {
+                QString message = error.isEmpty() ? out : error;
+                if (message.isEmpty()) message = QStringLiteral("Streamlink error");
+                message = message.section('\n', 0, 0).trimmed();
+                onStreamError(message, session);
+                return;
+            }
+            if (streamUrl.isEmpty()) {
+                onStreamError(QStringLiteral("Пустой ответ streamlink"), session);
+                return;
+            }
+            onStreamResolved(streamUrl, session);
+        });
+        connect(resolver_, &QProcess::errorOccurred, this, [this, session](QProcess::ProcessError error) {
+            if (session != sessionId_ || closing_) return;
+            if (error == QProcess::FailedToStart) {
+                if (resolverTimer_) resolverTimer_->stop();
+                if (resolver_) { resolver_->deleteLater(); resolver_ = nullptr; }
+                onStreamError(QStringLiteral("Не удалось запустить Streamlink"), session);
+            }
+        });
+        resolverTimer_->start(30000);
+        resolver_->start();
+    }
+
+    void killCurrentResolver() {
+        if (resolverTimer_) resolverTimer_->stop();
+        if (!resolver_) return;
+        disconnect(resolver_, nullptr, this, nullptr);
+        if (resolver_->state() != QProcess::NotRunning) {
+            resolver_->kill();
+            resolver_->waitForFinished(1000);
+        }
+        resolver_->deleteLater();
+        resolver_ = nullptr;
+    }
+
+    void stopPlayer() {
+        if (!player_) return;
+        libvlc_media_player_stop(player_);
+        libvlc_media_player_set_hwnd(player_, nullptr);
+        libvlc_media_player_release(player_);
+        player_ = nullptr;
+    }
+
+    void onStreamResolved(const QString &streamUrl, int session) {
+        if (session != sessionId_ || closing_) return;
+        if (!vlc_) { onStreamError(QStringLiteral("Не удалось инициализировать VLC"), session); return; }
+        player_ = libvlc_media_player_new(vlc_);
+        if (!player_) { onStreamError(QStringLiteral("Не удалось создать VLC-плеер"), session); return; }
+        libvlc_video_set_mouse_input(player_, 0);
+        libvlc_video_set_key_input(player_, 0);
+        libvlc_media_t *media = libvlc_media_new_location(vlc_, streamUrl.toUtf8().constData());
+        if (!media) { onStreamError(QStringLiteral("Не удалось открыть поток VLC"), session); return; }
+        libvlc_media_player_set_media(player_, media);
+        libvlc_media_release(media);
+        libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(videoFrame_->winId()));
+        libvlc_audio_set_volume(player_, volumeSlider_->value());
+        if (libvlc_media_player_play(player_) != 0) { onStreamError(QStringLiteral("VLC не смог запустить поток"), session); return; }
+        currentSession_ = session;
+        playbackTimer_->start();
+    }
+
+    void onStreamError(const QString &message, int session) {
+        if (session != sessionId_ || closing_) return;
+        loading_ = false;
+        playbackStarted_ = false;
+        paused_ = false;
+        playbackTimer_->stop();
+        stopPlayer();
+        hideBadge();
+        infoBar_->hide();
+        setLoading(false);
+        controlBar_->hide();
+        controlBar_->setMaximumHeight(0);
+        const QString shortMessage = message.left(60);
+        overlay_->setState(QStringLiteral("stopped"), QStringLiteral("Ошибка: ") + shortMessage);
+        updateOverlayGeometry();
+        overlay_->show();
+        overlay_->raise();
+    }
+
+    void checkPlaybackStarted() {
+        if (!loading_ || playbackStarted_) return;
+        if (currentSession_ != sessionId_) { playbackTimer_->stop(); return; }
+        if (!player_) return;
+        const bool hasTime = libvlc_media_player_get_time(player_) > 0;
+        bool hasSize = false;
+        unsigned int width = 0;
+        unsigned int height = 0;
+        hasSize = libvlc_video_get_size(player_, 0, &width, &height) == 0 && width > 0 && height > 0;
+        if ((currentQuality_ == QStringLiteral("audio_only") && hasTime) || (currentQuality_ != QStringLiteral("audio_only") && hasTime && hasSize)) markPlaybackStarted();
+    }
+
+    void markPlaybackStarted() {
+        if (currentSession_ != sessionId_) return;
+        playbackStarted_ = true;
+        loading_ = false;
+        playbackTimer_->stop();
+        setLoading(false);
+        playButton_->setIcon(makeIcon(SVG_PAUSE, 20));
+        paused_ = false;
+        overlay_->setState(QStringLiteral("playing"));
+        updateOverlayGeometry();
+        overlay_->show();
+        overlay_->raise();
+        animateControls(true);
+    }
+
+    void onOverlayClicked() {
+        if (loading_ || closing_ || modalOpen_ || currentUrl_.isEmpty()) return;
+        togglePlay();
+    }
+    void onOverlayDoubleClicked() {
+        if (!modalOpen_) toggleFullscreen();
+    }
+
+    void togglePlay() {
+        if (closing_ || modalOpen_ || currentUrl_.isEmpty() || !player_) return;
+        if (paused_) {
+            libvlc_media_player_play(player_);
+            playButton_->setIcon(makeIcon(SVG_PAUSE, 20));
+            paused_ = false;
+            overlay_->setState(QStringLiteral("playing"));
+            updateOverlayGeometry();
+            overlay_->show();
+            overlay_->raise();
+            showPlayFade();
+        } else {
+            libvlc_media_player_set_pause(player_, 1);
+            playButton_->setIcon(makeIcon(SVG_PLAY, 20));
+            paused_ = true;
+            overlay_->setState(QStringLiteral("playing"));
+            updateOverlayGeometry();
+            overlay_->show();
+            overlay_->raise();
+            showPauseBadge();
+        }
+    }
+
+    void toggleMute() {
+        if (muted_) {
+            volumeSlider_->setValue(preMuteVolume_);
+            muted_ = false;
+        } else {
+            preMuteVolume_ = qMax(volumeSlider_->value(), 1);
+            volumeSlider_->setValue(0);
+            muted_ = true;
+        }
+    }
+
+    void setVolume(int value) {
+        if (player_) libvlc_audio_set_volume(player_, value);
+        if (value == 0 && !muted_) {
+            volumeButton_->setIcon(makeIcon(SVG_MUTE, 18));
+            muted_ = true;
+        } else if (value > 0 && muted_) {
+            volumeButton_->setIcon(makeIcon(SVG_VOLUME, 18));
+            muted_ = false;
+        }
+    }
+
+    void toggleFullscreen() {
+        if (modalOpen_) return;
+        if (isFullScreen()) {
+            titleBar_->show();
+            sidebar_->show();
+            if (!currentUrl_.isEmpty()) infoBar_->show();
+            if (wasMaximized_) showMaximized();
+            else showNormal();
+            fullscreenButton_->setIcon(makeIcon(SVG_FULLSCREEN, 18));
+        } else {
+            wasMaximized_ = isMaximized();
+            titleBar_->hide();
+            sidebar_->hide();
+            infoBar_->hide();
+            showFullScreen();
+            fullscreenButton_->setIcon(makeIcon(SVG_EXIT_FULLSCREEN, 18));
+        }
+        QTimer::singleShot(50, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+    }
+
+    void updateOverlayGeometry() {
+        if (!overlay_) return;
+        if (modalOpen_ || overlay_->state().isEmpty()) { if (overlay_->isVisible()) overlay_->hide(); return; }
+        if (overlay_->parentWidget() == nullptr) return;
+        if (isMinimized() || !isVisible() || videoContainer_->width() <= 0 || videoContainer_->height() <= 0) {
+            if (overlay_->isVisible()) overlay_->hide();
+            return;
+        }
+        const QPoint global = videoContainer_->mapToGlobal(QPoint(0, 0));
+        const QRect geometry(global, videoContainer_->size());
+        if (overlay_->geometry() != geometry) overlay_->setGeometry(geometry);
+        if (!overlay_->isVisible()) overlay_->show();
+        overlay_->raise();
+    }
+
+    QPoint badgeCenterGlobal() const {
+        if (!videoContainer_ || videoContainer_->width() <= 0 || videoContainer_->height() <= 0) return {};
+        return videoContainer_->mapToGlobal(videoContainer_->rect().center());
+    }
+    void syncBadgePosition() {
+        if (!badge_ || !badge_->isVisible()) return;
+        const QPoint center = badgeCenterGlobal();
+        if (center.isNull()) return;
+        const QPoint target(center.x() - 36, center.y() - 36);
+        if (badge_->pos() != target) badge_->move(target);
+    }
+    void showPauseBadge() {
+        if (modalOpen_) return;
+        const QPoint center = badgeCenterGlobal();
+        if (center.isNull()) return;
+        badge_->showPersistent(SVG_PAUSE, center);
+        badgeTimer_->start();
+    }
+    void showPlayFade() {
+        if (modalOpen_) return;
+        const QPoint center = badgeCenterGlobal();
+        if (center.isNull()) return;
+        badge_->showFade(SVG_PLAY, center, 450);
+        badgeTimer_->start();
+    }
+    void hideBadge() {
+        if (badge_) badge_->hideNow();
+    }
+
+    void animateControls(bool show) {
+        barAnimation_->stop();
+        barHiding_ = !show;
+        controlBar_->setMinimumHeight(0);
+        if (show) {
+            controlBar_->show();
+            controlBar_->setMaximumHeight(0);
+            barAnimation_->setStartValue(0);
+            barAnimation_->setEndValue(52);
+        } else {
+            const int startHeight = controlBar_->isVisible() ? controlBar_->height() : 0;
+            if (startHeight <= 0) {
+                controlBar_->setMaximumHeight(0);
+                controlBar_->hide();
+                barShown_ = false;
+                return;
+            }
+            barAnimation_->setStartValue(startHeight);
+            barAnimation_->setEndValue(0);
+        }
+        barAnimation_->start();
+    }
+    void onBarAnimationFinished() {
+        if (barHiding_) {
+            controlBar_->hide();
+            controlBar_->setMaximumHeight(0);
+            barShown_ = false;
+        } else {
+            controlBar_->setMinimumHeight(52);
+            controlBar_->setMaximumHeight(52);
+            barShown_ = true;
+        }
+    }
+
+    void updateInfoPlaceholder() {}
+
+    QString configPath_;
+    QVector<ChannelEntry> channels_;
+    QHash<QString, ChannelCard *> channelCards_;
+    QHash<QString, ChannelMeta> metadata_;
+    QSet<QString> metadataInflight_;
+    QHash<QWidget *, QGraphicsBlurEffect *> blurEffects_;
+    QNetworkAccessManager *network_ = nullptr;
+    libvlc_instance_t *vlc_ = nullptr;
+    libvlc_media_player_t *player_ = nullptr;
+    QProcess *resolver_ = nullptr;
+    QTimer *resolverTimer_ = nullptr;
+    QString currentUrl_;
+    QString currentQuality_ = QStringLiteral("best");
+    int sessionId_ = 0;
+    int currentSession_ = 0;
+    int preMuteVolume_ = 80;
+    bool attached_ = false;
+    bool paused_ = false;
+    bool muted_ = false;
+    bool wasMaximized_ = false;
+    bool playbackStarted_ = false;
+    bool loading_ = false;
+    bool barHiding_ = false;
+    bool barShown_ = false;
+    bool closing_ = false;
+    bool sidebarCollapsed_ = false;
+    bool modalOpen_ = false;
+
+    TitleBar *titleBar_ = nullptr;
+    QWidget *sidebar_ = nullptr;
+    QWidget *sidebarHeader_ = nullptr;
+    QHBoxLayout *sidebarHeaderLayout_ = nullptr;
+    QLabel *sidebarTitle_ = nullptr;
+    QPushButton *sidebarToggleButton_ = nullptr;
+    QPushButton *addButton_ = nullptr;
+    QScrollArea *scroll_ = nullptr;
+    QWidget *channelContainer_ = nullptr;
+    QVBoxLayout *channelLayout_ = nullptr;
+    QWidget *mainArea_ = nullptr;
+    QWidget *videoContainer_ = nullptr;
+    QFrame *videoFrame_ = nullptr;
+    QWidget *infoBar_ = nullptr;
+    QLabel *infoAvatar_ = nullptr;
+    ElidedLabel *infoTitle_ = nullptr;
+    QLabel *infoName_ = nullptr;
+    QLabel *infoSeparator_ = nullptr;
+    QLabel *infoCategory_ = nullptr;
+    QWidget *controlBar_ = nullptr;
+    QPushButton *playButton_ = nullptr;
+    QPushButton *volumeButton_ = nullptr;
+    QSlider *volumeSlider_ = nullptr;
+    QPushButton *fullscreenButton_ = nullptr;
+    VideoOverlay *overlay_ = nullptr;
+    PlayPauseBadge *badge_ = nullptr;
+    AddChannelModal *modal_ = nullptr;
+    QTimer *geoTimer_ = nullptr;
+    QTimer *badgeTimer_ = nullptr;
+    QTimer *playbackTimer_ = nullptr;
+    QPropertyAnimation *barAnimation_ = nullptr;
+    QVariantAnimation *sidebarAnimation_ = nullptr;
+};
+
+}
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("Streamlink Multistream"));
+    app.setOrganizationName(QStringLiteral("Gamoda"));
+    app.setWindowIcon(streamlinkapp::makeIcon(streamlinkapp::SVG_APP_ICON, 32));
+    streamlinkapp::MainWindow window;
+    if (!window.isReady()) {
+        if (app.arguments().contains(QStringLiteral("--smoke-test"))) return 2;
+        QMessageBox::critical(nullptr, QStringLiteral("VLC не найден"), QStringLiteral("Не удалось загрузить libVLC. Проверьте папку vlc рядом с приложением."));
+        return 2;
+    }
+    if (app.arguments().contains(QStringLiteral("--smoke-test"))) { window.close(); return 0; }
+    window.show();
+    return app.exec();
+}
+
+#include "main.moc"
