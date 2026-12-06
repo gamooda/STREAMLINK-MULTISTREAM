@@ -2216,6 +2216,8 @@ private:
 
     void showAccountsDialog() {
         if (closing_ || !webProfile_ || !accountsOverlay_ || !contentRoot_ || accountsOverlay_->isVisible()) return;
+        hideBadge();
+        if (overlay_ && overlay_->isVisible()) overlay_->hide();
         if (centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
         accountsBlurEffect_ = new QGraphicsBlurEffect(contentRoot_);
         accountsBlurEffect_->setBlurRadius(12.0);
@@ -2237,6 +2239,7 @@ private:
             accountsBlurEffect_ = nullptr;
         }
         if (!wasVisible) return;
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
         if (chatPanelVisible_ && !currentUrl_.isEmpty() && chatView_) {
             QTimer::singleShot(0, this, [this] { loadActiveChat(); });
         }
@@ -2821,7 +2824,10 @@ private:
 
     void updateOverlayGeometry() {
         if (!overlay_) return;
-        if (modalOpen_ || overlay_->state().isEmpty()) { if (overlay_->isVisible()) overlay_->hide(); return; }
+        if (modalOpen_ || (accountsOverlay_ && accountsOverlay_->isVisible()) || overlay_->state().isEmpty()) {
+            if (overlay_->isVisible()) overlay_->hide();
+            return;
+        }
         if (overlay_->parentWidget() == nullptr) return;
         if (isMinimized() || !isVisible() || videoContainer_->width() <= 0 || videoContainer_->height() <= 0) {
             if (overlay_->isVisible()) overlay_->hide();
