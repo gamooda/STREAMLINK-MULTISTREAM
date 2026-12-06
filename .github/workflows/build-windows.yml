@@ -105,12 +105,16 @@ jobs:
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
           $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
           $smokeExitCode = $smokeProcess.ExitCode
-          if ($smokeExitCode -ne 0) { throw "MPV smoke test failed: $smokeExitCode" }
           $startupLog = Join-Path $stage 'streamlink-multistream.log'
-          if (-not (Test-Path $startupLog)) { throw 'MPV smoke-test log was not created' }
-          $startupText = Get-Content $startupLog -Raw
+          if (Test-Path $startupLog) {
+            $startupText = Get-Content $startupLog -Raw
+            Write-Host $startupText
+          } else {
+            $startupText = 'MPV smoke-test log was not created.'
+            Write-Host $startupText
+          }
+          if ($smokeExitCode -ne 0) { throw "MPV smoke test failed: $smokeExitCode. $startupText" }
           if ($startupText -notmatch 'MPV initialized successfully') { throw "MPV did not initialize successfully: $startupText" }
-          Write-Host $startupText
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
           "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
