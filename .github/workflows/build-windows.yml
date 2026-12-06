@@ -29,6 +29,7 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           archives: qtbase qtsvg
+          modules: qtwebengine
           cache: true
 
       - name: Download VLC runtime
@@ -55,25 +56,9 @@ jobs:
           if (-not (Test-Path (Join-Path $vlcRoot 'plugins'))) { throw 'VLC plugins directory not found beside libvlc.dll' }
           "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Download WebView2 SDK
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = '1.0.2903.40'
-          $package = Join-Path $env:RUNNER_TEMP "Microsoft.Web.WebView2.$version.nupkg"
-          $sdk = Join-Path $env:RUNNER_TEMP 'webview2-sdk'
-          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$version" -OutFile $package
-          Expand-Archive -Path $package -DestinationPath $sdk -Force
-          $header = Join-Path $sdk 'build/native/include/WebView2.h'
-          $loader = Join-Path $sdk 'runtimes/win-x64/native/WebView2Loader.dll'
-          if (-not (Test-Path $header)) { throw 'WebView2.h is missing from the NuGet package' }
-          if (-not (Test-Path $loader)) { throw 'x64 WebView2Loader.dll is missing from the NuGet package' }
-          "WEBVIEW2_SDK_DIR=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "WEBVIEW2_LOADER=$loader" | Out-File -FilePath $env:GITHUB_ENV -Append
-
       - name: Configure CMake
         shell: pwsh
-        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DWEBVIEW2_SDK_DIR="$env:WEBVIEW2_SDK_DIR"
+        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build Release
         run: cmake --build build --config Release --parallel
@@ -101,9 +86,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
           $exe = Join-Path $stage 'StreamlinkMultistream.exe'
           Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
-          & windeployqt --release --no-translations $exe
+          & windeployqt --release --webenginewidgets $exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
-          Copy-Item $env:WEBVIEW2_LOADER (Join-Path $stage 'WebView2Loader.dll') -Force
           foreach ($runtime in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
             $runtimeFile = Get-ChildItem -Path $env:VCToolsRedistDir -Filter $runtime -File -Recurse | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
             if (-not $runtimeFile) { throw "MSVC runtime file not found: $runtime" }
@@ -156,7 +140,6 @@ jobs:
             if (Test-Path $filePath) { Remove-Item $filePath -Force }
           }
           foreach ($folderPath in @(
-            (Join-Path $stage 'translations'),
             (Join-Path $pluginsTarget 'generic'),
             (Join-Path $pluginsTarget 'networkinformation'),
             (Join-Path $stage 'vlc')
@@ -182,6 +165,14 @@ jobs:
           }
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
           if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
+          $webEngineProcess = Get-ChildItem -Path $stage -Filter 'QtWebEngineProcess.exe' -File -Recurse | Select-Object -First 1
+          if (-not $webEngineProcess) { throw 'QtWebEngineProcess.exe was not deployed' }
+          $webEngineResourceRoot = Join-Path $stage 'resources'
+          foreach ($resource in @('qtwebengine_resources.pak', 'qtwebengine_resources_100p.pak', 'qtwebengine_resources_200p.pak', 'icudtl.dat', 'v8_context_snapshot.bin')) {
+            if (-not (Test-Path (Join-Path $webEngineResourceRoot $resource))) { throw "Qt WebEngine resource is missing: resources/$resource" }
+          }
+          $webEngineLocales = Get-ChildItem -Path $stage -Directory -Filter 'qtwebengine_locales' -Recurse | Select-Object -First 1
+          if (-not $webEngineLocales) { throw 'Qt WebEngine locale resources were not deployed' }
           $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
           if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after package pruning: $streamlinkVersion" }
           Write-Host "Streamlink runtime check: $streamlinkVersion"
@@ -200,8 +191,6 @@ jobs:
           $startupText = Get-Content $startupLog -Raw
           if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
           Write-Host $startupText
-          $webView2Smoke = Start-Process -FilePath $exe -ArgumentList '--webview2-smoke-test' -Wait -PassThru
-          if ($webView2Smoke.ExitCode -ne 0) { throw "WebView2 loader smoke test failed: $($webView2Smoke.ExitCode)" }
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
           "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
