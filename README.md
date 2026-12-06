@@ -22,15 +22,15 @@ Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to t
 - Windows 10/11 x64
 - Visual Studio 2022 C++ toolchain
 - Qt 6.8 Widgets, Network and Svg
-- VLC 3.x Windows SDK
+- VLC 3.x Windows runtime
 - CMake 3.24+
 
 ```powershell
-cmake -S C++ -B build -A x64 -DVLC_ROOT="C:/path/to/vlc"
+cmake -S C++ -B build -A x64
 cmake --build build --config Release
 ```
 
-The runtime package must also contain the VLC DLLs and plugins, plus a Streamlink Windows portable distribution under `tools/streamlink`.
+The runtime package must also contain the VLC DLLs and plugins, plus a Streamlink Windows portable distribution under `tools/streamlink`. VLC is loaded dynamically, so no VLC SDK or import library is required to build the application.
 
 ## Python snapshot
 
