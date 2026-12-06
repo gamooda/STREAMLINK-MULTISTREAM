@@ -114,7 +114,7 @@ jobs:
           $pluginsTarget = Join-Path $stage 'plugins'
           if (-not (Test-Path $pluginsSource)) { throw 'VLC plugins source directory missing' }
           Copy-Item $pluginsSource $pluginsTarget -Recurse -Force
-          foreach ($folder in @('lua', 'gui', 'mux', 'stream_out', 'services_discovery', 'visualization', 'spu', 'text_renderer', 'control', 'keystore', 'video_splitter', 'meta_engine', 'misc')) {
+          foreach ($folder in @('lua', 'gui', 'mux', 'stream_out', 'services_discovery', 'visualization', 'spu', 'text_renderer', 'control', 'keystore', 'video_splitter', 'meta_engine')) {
             $removePath = Join-Path $pluginsTarget $folder
             if (Test-Path $removePath) { Remove-Item $removePath -Recurse -Force }
           }
@@ -122,6 +122,7 @@ jobs:
             access = @('libhttp_plugin.dll', 'libhttps_plugin.dll', 'libfilesystem_plugin.dll', 'libimem_plugin.dll')
             codec = @('libavcodec_plugin.dll', 'libfaad_plugin.dll', 'libd3d11va_plugin.dll', 'libdxva2_plugin.dll', 'librawvideo_plugin.dll')
             demux = @('libadaptive_plugin.dll', 'libts_plugin.dll', 'libmp4_plugin.dll', 'libdemuxdump_plugin.dll', 'libes_plugin.dll')
+            misc = @('libgnutls_plugin.dll')
           }
           foreach ($folder in $pluginAllowLists.Keys) {
             $folderPath = Join-Path $pluginsTarget $folder
@@ -131,6 +132,23 @@ jobs:
               if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC plugin is missing: $requiredPlugin" }
             }
           }
+          $requiredPluginGroups = @{
+            stream_filter = @('libhls_plugin.dll', 'libinflate_plugin.dll', 'libcache_read_plugin.dll', 'libprefetch_plugin.dll', 'libdecomp_plugin.dll')
+            packetizer = @('libpacketizer_h264_plugin.dll', 'libpacketizer_hevc_plugin.dll', 'libpacketizer_mpeg4audio_plugin.dll', 'libpacketizer_copy_plugin.dll')
+            video_output = @('libdirect3d11_plugin.dll', 'libdirect3d9_plugin.dll', 'libdrawable_plugin.dll')
+            audio_output = @('libwasapi_plugin.dll', 'libdirectsound_plugin.dll', 'libmmdevice_plugin.dll')
+          }
+          foreach ($folder in @('audio_mixer', 'audio_filter', 'video_chroma')) {
+            if (-not (Test-Path (Join-Path $pluginsTarget $folder))) { throw "Required VLC plugin folder is missing: $folder" }
+          }
+          foreach ($folder in $requiredPluginGroups.Keys) {
+            $folderPath = Join-Path $pluginsTarget $folder
+            if (-not (Test-Path $folderPath)) { throw "Required VLC plugin folder is missing: $folder" }
+            foreach ($requiredPlugin in $requiredPluginGroups[$folder]) {
+              if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC streaming plugin is missing: $folder/$requiredPlugin" }
+            }
+          }
+          if (-not (Test-Path (Join-Path $pluginsTarget 'misc/libgnutls_plugin.dll'))) { throw 'Required VLC HTTPS plugin is missing: misc/libgnutls_plugin.dll' }
           foreach ($fileName in @('axvlc.dll', 'dxcompiler.dll', 'dxil.dll')) {
             $filePath = Join-Path $stage $fileName
             if (Test-Path $filePath) { Remove-Item $filePath -Force }
@@ -148,20 +166,18 @@ jobs:
           Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
           $streamlinkRoot = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Directory | Select-Object -First 1
           if (-not $streamlinkRoot) { throw 'Packaged Streamlink runtime directory missing' }
-          $optionalFfmpeg = Join-Path $streamlinkRoot.FullName 'ffmpeg'
-          if (Test-Path $optionalFfmpeg) { Remove-Item $optionalFfmpeg -Recurse -Force }
-          Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -in @('__pycache__', 'tests', 'test', 'testing') } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
+          Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -in @('__pycache__', 'tests') } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
           Get-ChildItem -Path $streamlinkRoot.FullName -File -Recurse | Where-Object { $_.Extension -eq '.pyc' -or $_.Name -match '^(pip|setuptools|wheel)' } | Remove-Item -Force
           Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -match '^(pip|setuptools|wheel)(-|$)' } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
-          $pluginDirectories = Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Filter 'plugins' -Recurse
-          foreach ($pluginDirectory in $pluginDirectories) {
-            Get-ChildItem -Path $pluginDirectory.FullName -Force | Where-Object {
-              if ($_.PSIsContainer) { $_.Name -notin @('twitch', 'kick') }
-              else { $_.Name -notin @('__init__.py', 'twitch.py', 'kick.py') }
-            } | Remove-Item -Recurse -Force
+          $streamlinkPackage = Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Filter 'streamlink' -Recurse | Where-Object { Test-Path (Join-Path $_.FullName 'plugins/__init__.py') } | Select-Object -First 1
+          if (-not $streamlinkPackage) { throw 'Streamlink Python package directory not found' }
+          $streamlinkPlugins = Join-Path $streamlinkPackage.FullName 'plugins'
+          Get-ChildItem -Path $streamlinkPlugins -File -Filter '*.py' | Where-Object {
+            $_.Name -notin @('__init__.py', 'twitch.py', 'kick.py') -and $_.Name -notmatch '^_[^.]'
+          } | Remove-Item -Force
+          foreach ($requiredModule in @('__init__.py', 'twitch.py', 'kick.py')) {
+            if (-not (Test-Path (Join-Path $streamlinkPlugins $requiredModule))) { throw "Required Streamlink plugin module is missing: $requiredModule" }
           }
-          $remainingFfmpeg = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'ffmpeg.exe' -Recurse -File
-          if ($remainingFfmpeg) { throw 'Optional FFmpeg executable was not removed from the portable package' }
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
           if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
           $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
@@ -171,7 +187,7 @@ jobs:
           Streamlink Multistream portable package
 
           Run StreamlinkMultistream.exe.
-          VLC DLLs and plugins are included. Streamlink is in tools/streamlink. The optional standalone FFmpeg executable is omitted because this app resolves direct Twitch/Kick stream URLs for VLC playback.
+          VLC DLLs and plugins are included. Streamlink and its Python dependencies are in tools/streamlink.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
           $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
