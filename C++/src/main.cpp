@@ -54,6 +54,8 @@
 #include <QWindow>
 #include <QScreen>
 #include <QPixmap>
+#include <QWebEnginePage>
+#include <QWebEngineView>
 #include <QThread>
 #include <QCryptographicHash>
 #include <QSaveFile>
@@ -231,6 +233,7 @@ const QString SVG_PLAY = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg'
 const QString SVG_PAUSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M6 19h4V5H6v14zm8-14v14h4V5h-4z'/></svg>");
 const QString SVG_VOLUME = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'/></svg>");
 const QString SVG_MUTE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z'/></svg>");
+const QString SVG_CHAT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1zm1 2v11.9L8.3 15H19V6H5zm3 2h8v2H8V8zm0 4h6v2H8v-2z'/></svg>");
 const QString SVG_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>");
 const QString SVG_EXIT_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>");
 const QString SVG_CLOSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/></svg>");
@@ -276,6 +279,7 @@ QPushButton#addButton:pressed { background-color: #5c16c5; }
 QPushButton#controlBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
 QPushButton#controlBtn:hover { background-color: #2f2f35; }
 QPushButton#controlBtn:pressed { background-color: #3a3a40; }
+QPushButton#controlBtn:checked { background-color: #2b2240; border: 1px solid #9147ff; }
 QPushButton#controlBtn:disabled { background-color: #16161a; }
 QPushButton#deleteBtn { background: transparent; border: none; border-radius: 4px; }
 QPushButton#deleteBtn:hover { background: #3a3a40; }
@@ -461,7 +465,7 @@ public:
         avatar_->setFixedSize(32, 32);
         avatar_->setAlignment(Qt::AlignCenter);
         avatar_->setAttribute(Qt::WA_TransparentForMouseEvents);
-        avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 16px; color: #efeff1; font-size: 13px; font-weight: 700;"));
+        updateAvatarStyle();
         avatar_->setText(entry.name.trimmed().left(1).toUpper().isEmpty() ? QStringLiteral("?") : entry.name.trimmed().left(1).toUpper());
         layout->addWidget(avatar_);
         textColumn_ = new QWidget(this);
@@ -514,10 +518,11 @@ public:
     }
     void applyMetadata(const ChannelMeta &meta) {
         isLive_ = meta.isLive;
-        categoryText_ = !isLive_ ? QStringLiteral("Офлайн") : meta.category;
+        categoryText_ = !isLive_ ? QStringLiteral("Оффлайн") : (meta.category.trimmed().isEmpty() ? QStringLiteral("В эфире") : meta.category.trimmed());
         categoryLabel_->setFullText(categoryText_);
         avatarPixmap_ = meta.avatar32;
         avatarGrayscale_ = grayscalePixmap(avatarPixmap_);
+        updateAvatarStyle();
         applyAvatar();
         QString tip = entry_.name;
         if (!categoryText_.isEmpty()) tip += QLatin1Char('\n') + categoryText_;
@@ -529,7 +534,7 @@ public:
         if (compact_) {
             setFixedHeight(44);
             avatar_->setFixedSize(34, 34);
-            avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 17px; color: #efeff1; font-size: 14px; font-weight: 700;"));
+            updateAvatarStyle();
             textColumn_->hide();
             qualityCombo_->hide();
             deleteButton_->hide();
@@ -538,7 +543,7 @@ public:
         } else {
             setFixedHeight(54);
             avatar_->setFixedSize(32, 32);
-            avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 16px; color: #efeff1; font-size: 13px; font-weight: 700;"));
+            updateAvatarStyle();
             textColumn_->show();
             layout()->setAlignment(avatar_, Qt::Alignment());
             qobject_cast<QHBoxLayout *>(layout())->setContentsMargins(8, 4, 6, 4);
@@ -577,7 +582,17 @@ protected:
     }
 
 private:
+    void updateAvatarStyle() {
+        const int radius = compact_ ? 17 : 16;
+        const QString border = isLive_ ? QStringLiteral("#22C55E") : QStringLiteral("transparent");
+        avatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border: 2px solid %1; border-radius: %2px; color: #efeff1; font-size: %3px; font-weight: 700;")
+            .arg(border)
+            .arg(radius)
+            .arg(compact_ ? 14 : 13));
+    }
+
     void applyAvatar() {
+        updateAvatarStyle();
         if (!avatarPixmap_.isNull()) {
             const QPixmap &display = isLive_ ? avatarPixmap_ : avatarGrayscale_;
             avatar_->setPixmap(compact_ ? display.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation) : display);
@@ -1180,7 +1195,11 @@ public:
         sidebarAnimation_->setEasingCurve(QEasingCurve::OutCubic);
         connect(sidebarAnimation_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) { applySidebarWidth(value); });
         if (vlcReady_) startVlcWorker();
-        for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
+        statusTimer_ = new QTimer(this);
+        statusTimer_->setInterval(30000);
+        connect(statusTimer_, &QTimer::timeout, this, [this] { refreshAllChannelStatuses(); });
+        statusTimer_->start();
+        refreshAllChannelStatuses();
     }
 
     bool isReady() const { return vlcReady_; }
@@ -1283,6 +1302,7 @@ protected:
         ++sessionId_;
         if (geoTimer_) geoTimer_->stop();
         if (badgeTimer_) badgeTimer_->stop();
+        if (statusTimer_) statusTimer_->stop();
         hideBadge();
         killCurrentResolver();
         if (barAnimation_) barAnimation_->stop();
@@ -1525,7 +1545,7 @@ private:
         infoAvatar_ = new QLabel(infoBar_);
         infoAvatar_->setFixedSize(36, 36);
         infoAvatar_->setAlignment(Qt::AlignCenter);
-        infoAvatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border-radius: 18px; color: #efeff1; font-size: 14px; font-weight: 700;"));
+        infoAvatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border: 2px solid transparent; border-radius: 18px; color: #efeff1; font-size: 14px; font-weight: 700;"));
         infoLayout->addWidget(infoAvatar_);
         auto *infoText = new QWidget(infoBar_);
         infoText->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -1586,6 +1606,17 @@ private:
         connect(volumeSlider_, &QSlider::valueChanged, this, [this](int value) { setVolume(value); });
         controlsLayout->addWidget(volumeSlider_);
         controlsLayout->addStretch(1);
+        chatButton_ = new QPushButton(controlBar_);
+        chatButton_->setObjectName(QStringLiteral("controlBtn"));
+        chatButton_->setFixedSize(38, 38);
+        chatButton_->setCursor(Qt::PointingHandCursor);
+        chatButton_->setFocusPolicy(Qt::NoFocus);
+        chatButton_->setCheckable(true);
+        chatButton_->setEnabled(false);
+        chatButton_->setIcon(makeIcon(SVG_CHAT, 18));
+        chatButton_->setIconSize(QSize(18, 18));
+        connect(chatButton_, &QPushButton::clicked, this, [this] { toggleChatPanel(); });
+        controlsLayout->addWidget(chatButton_);
         fullscreenButton_ = new QPushButton(controlBar_);
         fullscreenButton_->setObjectName(QStringLiteral("controlBtn"));
         fullscreenButton_->setFixedSize(38, 38);
@@ -1596,7 +1627,36 @@ private:
         connect(fullscreenButton_, &QPushButton::clicked, this, [this] { toggleFullscreen(); });
         controlsLayout->addWidget(fullscreenButton_);
         mainLayout->addWidget(controlBar_);
+        chatPanel_ = new QWidget(body);
+        chatPanel_->setObjectName(QStringLiteral("chatPanel"));
+        chatPanel_->setFixedWidth(340);
+        chatPanel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        chatPanel_->setStyleSheet(QStringLiteral("#chatPanel { background-color: #0E0E10; border-left: 1px solid #252529; }"));
+        auto *chatLayout = new QVBoxLayout(chatPanel_);
+        chatLayout->setContentsMargins(0, 0, 0, 0);
+        chatLayout->setSpacing(0);
+        auto *chatHeader = new QWidget(chatPanel_);
+        chatHeader->setFixedHeight(44);
+        chatHeader->setStyleSheet(QStringLiteral("background-color: #18181b; border-bottom: 1px solid #252529;"));
+        auto *chatHeaderLayout = new QHBoxLayout(chatHeader);
+        chatHeaderLayout->setContentsMargins(14, 0, 12, 0);
+        auto *chatTitle = new QLabel(QStringLiteral("ЧАТ"), chatHeader);
+        chatTitle->setStyleSheet(QStringLiteral("background: transparent; color: #adadb8; font-size: 11px; font-weight: 700; letter-spacing: 1px;"));
+        chatHeaderLayout->addWidget(chatTitle);
+        chatHeaderLayout->addStretch();
+        chatLayout->addWidget(chatHeader);
+        chatView_ = new QWebEngineView(chatPanel_);
+        chatView_->setAttribute(Qt::WA_StyledBackground, true);
+        chatView_->setStyleSheet(QStringLiteral("background-color: #0E0E10;"));
+        QPalette chatPalette = chatView_->palette();
+        chatPalette.setColor(QPalette::Window, QColor(14, 14, 16));
+        chatView_->setPalette(chatPalette);
+        chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
+        chatView_->setUrl(QUrl(QStringLiteral("about:blank")));
+        chatLayout->addWidget(chatView_, 1);
+        chatPanel_->hide();
         bodyLayout->addWidget(mainArea_, 1);
+        bodyLayout->addWidget(chatPanel_);
         root->addWidget(body, 1);
         setCentralWidget(central);
     }
@@ -1663,6 +1723,7 @@ private:
         metadataInflight_.remove(url);
         if (currentUrl_ == url) {
             currentUrl_.clear();
+            clearChatPanel();
             const int session = ++sessionId_;
             sessionToken_->store(session, std::memory_order_release);
             playbackStarted_ = false;
@@ -1693,6 +1754,11 @@ private:
     QString qualityForUrl(const QString &url) const {
         for (const ChannelEntry &entry : channels_) if (entry.url == url) return entry.quality;
         return QStringLiteral("best");
+    }
+
+    void refreshAllChannelStatuses() {
+        if (closing_) return;
+        for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
     }
 
     void addChannelFromUrl(QString raw) {
@@ -1789,6 +1855,61 @@ private:
         }
     }
 
+    QString activeChatUrl() const {
+        const QString channel = parseChannelName(currentUrl_);
+        if (channel.isEmpty()) return {};
+        const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(channel));
+        if (currentUrl_.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)) {
+            return QStringLiteral("https://kick.com/popout/%1/chat").arg(encoded);
+        }
+        return QStringLiteral("https://www.twitch.tv/popout/%1/chat?darkpopout").arg(encoded);
+    }
+
+    void loadActiveChat() {
+        if (!chatPanelVisible_ || currentUrl_.isEmpty() || !chatView_) return;
+        const QUrl target(activeChatUrl());
+        if (!target.isValid() || target.isEmpty()) return;
+        chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
+        if (chatView_->url() != target) {
+            chatView_->stop();
+            chatView_->setUrl(target);
+        }
+    }
+
+    void updateChatForActiveChannel() {
+        if (currentUrl_.isEmpty()) {
+            clearChatPanel();
+            return;
+        }
+        chatButton_->setEnabled(true);
+        if (chatPanelVisible_) loadActiveChat();
+    }
+
+    void toggleChatPanel() {
+        if (currentUrl_.isEmpty()) {
+            clearChatPanel();
+            return;
+        }
+        chatPanelVisible_ = !chatPanelVisible_;
+        chatPanel_->setVisible(chatPanelVisible_);
+        chatButton_->setChecked(chatPanelVisible_);
+        if (chatPanelVisible_) loadActiveChat();
+    }
+
+    void clearChatPanel() {
+        chatPanelVisible_ = false;
+        if (chatPanel_) chatPanel_->hide();
+        if (chatButton_) {
+            chatButton_->setChecked(false);
+            chatButton_->setEnabled(false);
+        }
+        if (chatView_) {
+            chatView_->stop();
+            chatView_->setUrl(QUrl(QStringLiteral("about:blank")));
+            chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
+        }
+    }
+
     void setLoading(bool loading) {
         const bool enabled = !loading && playbackStarted_ && !closing_;
         playButton_->setEnabled(enabled);
@@ -1802,8 +1923,11 @@ private:
         const ChannelMeta meta = metadata_.value(currentUrl_);
         const QString name = !parseChannelName(currentUrl_).isEmpty() ? parseChannelName(currentUrl_) : (!meta.name.isEmpty() ? meta.name : currentUrl_);
         QString title = meta.title;
-        const QString category = meta.category;
-        if (title.isEmpty()) title = meta.isLive ? QStringLiteral("Прямой эфир") : (meta.name.isEmpty() ? QStringLiteral("Офлайн") : QStringLiteral("Без названия"));
+        const QString category = meta.isLive ? meta.category : QString();
+        if (!meta.isLive) title = QStringLiteral("Оффлайн");
+        else if (title.isEmpty()) title = QStringLiteral("Прямой эфир");
+        const QString ring = meta.isLive ? QStringLiteral("#22C55E") : QStringLiteral("transparent");
+        infoAvatar_->setStyleSheet(QStringLiteral("background-color: #2a2a2e; border: 2px solid %1; border-radius: 18px; color: #efeff1; font-size: 14px; font-weight: 700;").arg(ring));
         if (!meta.avatar36.isNull()) {
             infoAvatar_->setPixmap(meta.isLive ? meta.avatar36 : grayscalePixmap(meta.avatar36));
             infoAvatar_->setText({});
@@ -1888,6 +2012,10 @@ private:
     }
 
     void finishMetadata(const QString &url, ChannelMeta meta) {
+        if (!meta.isLive) {
+            meta.title.clear();
+            meta.category.clear();
+        }
         auto complete = [this, url, meta](const QByteArray &bytes) mutable {
             if (closing_) return;
             if (!bytes.isEmpty()) {
@@ -1928,9 +2056,8 @@ private:
         }
         if (step <= 2 && meta.category.isEmpty()) {
             requestText(QStringLiteral("https://decapi.me/twitch/game/%1").arg(meta.name), [this, url, meta](const QString &value) mutable {
-                if (!value.isEmpty() && !value.contains(QStringLiteral("not"), Qt::CaseInsensitive)) {
+                if (meta.isLive && !value.isEmpty() && !value.contains(QStringLiteral("not"), Qt::CaseInsensitive)) {
                     meta.category = value;
-                    meta.isLive = true;
                 }
                 finishMetadata(url, meta);
             });
@@ -2023,6 +2150,7 @@ private:
         const int session = sessionId_;
         sessionToken_->store(session, std::memory_order_release);
         currentUrl_ = url;
+        updateChatForActiveChannel();
         currentQuality_ = qualityForUrl(url);
         playbackStarted_ = false;
         loading_ = true;
@@ -2375,6 +2503,7 @@ private:
     bool closing_ = false;
     bool sidebarCollapsed_ = false;
     bool modalOpen_ = false;
+    bool chatPanelVisible_ = false;
 
     TitleBar *titleBar_ = nullptr;
     QWidget *sidebar_ = nullptr;
@@ -2395,16 +2524,20 @@ private:
     QLabel *infoName_ = nullptr;
     QLabel *infoSeparator_ = nullptr;
     QLabel *infoCategory_ = nullptr;
+    QWidget *chatPanel_ = nullptr;
+    QWebEngineView *chatView_ = nullptr;
     QWidget *controlBar_ = nullptr;
     QPushButton *playButton_ = nullptr;
     QPushButton *volumeButton_ = nullptr;
     QSlider *volumeSlider_ = nullptr;
+    QPushButton *chatButton_ = nullptr;
     QPushButton *fullscreenButton_ = nullptr;
     VideoOverlay *overlay_ = nullptr;
     PlayPauseBadge *badge_ = nullptr;
     AddChannelModal *modal_ = nullptr;
     QTimer *geoTimer_ = nullptr;
     QTimer *badgeTimer_ = nullptr;
+    QTimer *statusTimer_ = nullptr;
     QPropertyAnimation *barAnimation_ = nullptr;
     QVariantAnimation *sidebarAnimation_ = nullptr;
 };
