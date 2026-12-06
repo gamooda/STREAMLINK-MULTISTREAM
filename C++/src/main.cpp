@@ -2102,7 +2102,7 @@ private:
         const QString cachePath = QDir(webData).filePath(QStringLiteral("cache"));
         QDir().mkpath(storagePath);
         QDir().mkpath(cachePath);
-        webProfile_ = new QWebEngineProfile(QStringLiteral("StreamlinkMultistream"), this);
+        webProfile_ = new QWebEngineProfile(QStringLiteral("StreamlinkMultistream"), QCoreApplication::instance());
         webProfile_->setPersistentStoragePath(storagePath);
         webProfile_->setCachePath(cachePath);
         webProfile_->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
