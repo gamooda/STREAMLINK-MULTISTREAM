@@ -411,6 +411,7 @@ struct ChannelMeta {
     QString title;
     QString category;
     bool isLive = false;
+    bool statusKnown = false;
     QPixmap avatar32;
     QPixmap avatar36;
     QString cachedAvatarUrl;
@@ -2073,7 +2074,7 @@ private:
     void requestMetadata(const QString &url) {
         if (url.isEmpty() || closing_ || metadataInflight_.contains(url)) return;
         metadataInflight_.insert(url);
-        ChannelMeta meta;
+        ChannelMeta meta = metadata_.value(url);
         meta.name = parseChannelName(url);
         loadCachedAvatar(url, meta);
         if (!meta.avatar32.isNull()) {
@@ -2096,17 +2097,20 @@ private:
                 if (reply->error() == QNetworkReply::NoError) {
                     const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
                     const QJsonObject data = root.value(QStringLiteral("data")).toObject();
-                    const QJsonObject user = data.value(QStringLiteral("user")).toObject();
-                    meta.avatarUrl = user.value(QStringLiteral("profileImageURL")).toString();
-                    const QJsonObject stream = user.value(QStringLiteral("stream")).toObject();
-                    if (!stream.isEmpty()) {
-                        meta.isLive = true;
-                        meta.title = stream.value(QStringLiteral("title")).toString();
-                        meta.category = stream.value(QStringLiteral("game")).toObject().value(QStringLiteral("name")).toString();
+                    if (data.contains(QStringLiteral("user"))) {
+                        const QJsonObject user = data.value(QStringLiteral("user")).toObject();
+                        const QString avatarUrl = user.value(QStringLiteral("profileImageURL")).toString();
+                        if (!avatarUrl.isEmpty()) meta.avatarUrl = avatarUrl;
+                        const QJsonObject stream = user.value(QStringLiteral("stream")).toObject();
+                        meta.statusKnown = true;
+                        meta.isLive = !stream.isEmpty();
+                        meta.title = meta.isLive ? stream.value(QStringLiteral("title")).toString() : QString();
+                        meta.category = meta.isLive ? stream.value(QStringLiteral("game")).toObject().value(QStringLiteral("name")).toString() : QString();
                     }
                 }
                 reply->deleteLater();
-                fetchTwitchFallback(url, meta, 0);
+                if (meta.statusKnown) finishMetadata(url, meta);
+                else fetchTwitchFallback(url, meta, 0);
             });
         } else if (url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)) {
             fetchKick(url, meta, false);
@@ -2133,13 +2137,16 @@ private:
             const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
             reply->deleteLater();
             const QJsonObject user = root.value(QStringLiteral("user")).toObject();
-            meta.avatarUrl = user.value(QStringLiteral("profile_pic")).toString();
-            if (meta.avatarUrl.isEmpty()) meta.avatarUrl = user.value(QStringLiteral("profilepic")).toString();
-            if (meta.avatarUrl.isEmpty()) meta.avatarUrl = root.value(QStringLiteral("profile_pic")).toString();
+            QString avatarUrl = user.value(QStringLiteral("profile_pic")).toString();
+            if (avatarUrl.isEmpty()) avatarUrl = user.value(QStringLiteral("profilepic")).toString();
+            if (avatarUrl.isEmpty()) avatarUrl = root.value(QStringLiteral("profile_pic")).toString();
+            if (!avatarUrl.isEmpty()) meta.avatarUrl = avatarUrl;
             const QJsonObject live = root.value(QStringLiteral("livestream")).toObject();
-            if (!live.isEmpty()) {
-                meta.isLive = true;
-                meta.title = live.value(QStringLiteral("session_title")).toString();
+            meta.statusKnown = true;
+            meta.isLive = !live.isEmpty();
+            meta.title = meta.isLive ? live.value(QStringLiteral("session_title")).toString() : QString();
+            meta.category.clear();
+            if (meta.isLive) {
                 const QJsonArray categories = live.value(QStringLiteral("categories")).toArray();
                 if (!categories.isEmpty()) meta.category = categories.first().toObject().value(QStringLiteral("name")).toString();
             }
