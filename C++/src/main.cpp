@@ -57,6 +57,7 @@
 #include <QWebEnginePage>
 #include <QWebEngineView>
 #include <QPalette>
+#include <QEventLoop>
 #include <QThread>
 #include <QCryptographicHash>
 #include <QSaveFile>
@@ -2545,6 +2546,27 @@ private:
     QVariantAnimation *sidebarAnimation_ = nullptr;
 };
 
+int runWebEngineSmokeTest() {
+    QWebEngineView view;
+    view.resize(480, 320);
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    bool loaded = false;
+    QObject::connect(&view, &QWebEngineView::loadFinished, &loop, [&](bool success) {
+        loaded = success;
+        loop.quit();
+    });
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    view.show();
+    view.setUrl(QUrl(QStringLiteral("data:text/html,%3Chtml%3E%3Cbody%3Ewebengine-ready%3C/body%3E%3C/html%3E")));
+    timeout.start(20000);
+    loop.exec();
+    view.stop();
+    view.hide();
+    return loaded ? 0 : 6;
+}
+
 int runVlcSmokeTest() {
     const QString appDir = QCoreApplication::applicationDirPath();
     QString pluginPath = QDir(appDir).filePath(QStringLiteral("plugins"));
@@ -2604,6 +2626,11 @@ int runVlcSmokeTest() {
 
 int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
+        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--webengine-smoke-test")) {
+            QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+            QApplication app(argc, argv);
+            return streamlinkapp::runWebEngineSmokeTest();
+        }
         if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--smoke-test")) {
             std::fprintf(stderr, "Smoke-test argument detected.\n");
             QCoreApplication app(argc, argv);
