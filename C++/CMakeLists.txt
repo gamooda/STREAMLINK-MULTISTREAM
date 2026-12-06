@@ -9,21 +9,15 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Network Svg)
 
-set(VLC_ROOT "" CACHE PATH "Path to the extracted VLC Windows package")
-find_path(VLC_INCLUDE_DIR vlc/vlc.h HINTS "${VLC_ROOT}/sdk/include" REQUIRED)
-find_library(VLC_LIBRARY NAMES libvlc HINTS "${VLC_ROOT}/sdk/lib" REQUIRED)
-
 qt_add_executable(StreamlinkMultistream WIN32
     src/main.cpp
 )
 
-target_include_directories(StreamlinkMultistream PRIVATE "${VLC_INCLUDE_DIR}")
 target_link_libraries(StreamlinkMultistream PRIVATE
     Qt6::Core
     Qt6::Widgets
     Qt6::Network
     Qt6::Svg
-    "${VLC_LIBRARY}"
     user32
 )
 
