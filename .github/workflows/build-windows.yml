@@ -29,6 +29,7 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           archives: qtbase qtsvg
+          modules: qtwebengine
           cache: true
 
       - name: Download VLC runtime
@@ -88,6 +89,21 @@ jobs:
           Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
           & windeployqt --release --no-translations $exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
+          $webEngineProcess = Join-Path $env:QT_ROOT_DIR 'bin/QtWebEngineProcess.exe'
+          if (-not (Test-Path $webEngineProcess)) { throw 'QtWebEngineProcess.exe was not installed' }
+          Copy-Item $webEngineProcess $stage -Force
+          $webEngineResources = Join-Path $env:QT_ROOT_DIR 'resources'
+          if (-not (Test-Path (Join-Path $webEngineResources 'qtwebengine_resources.pak'))) { throw 'Qt WebEngine resource package is missing' }
+          $stageResources = Join-Path $stage 'resources'
+          New-Item -ItemType Directory -Force -Path $stageResources | Out-Null
+          Get-ChildItem -Path $webEngineResources -Force | Copy-Item -Destination $stageResources -Recurse -Force
+          $webEngineLocales = Join-Path $env:QT_ROOT_DIR 'translations/qtwebengine_locales'
+          if (-not (Test-Path (Join-Path $webEngineLocales 'en-US.pak'))) { throw 'Qt WebEngine English locale is missing' }
+          $stageLocales = Join-Path $stage 'translations/qtwebengine_locales'
+          New-Item -ItemType Directory -Force -Path $stageLocales | Out-Null
+          Get-ChildItem -Path $webEngineLocales -Force | Copy-Item -Destination $stageLocales -Recurse -Force
+          if (-not (Test-Path (Join-Path $stage 'Qt6WebEngineCore.dll'))) { throw 'Qt6WebEngineCore.dll was not deployed' }
+          if (-not (Test-Path (Join-Path $stage 'Qt6WebEngineWidgets.dll'))) { throw 'Qt6WebEngineWidgets.dll was not deployed' }
           Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
           $pluginsSource = Join-Path $env:VLC_DIST 'plugins'
           $pluginsTarget = Join-Path $stage 'plugins'
