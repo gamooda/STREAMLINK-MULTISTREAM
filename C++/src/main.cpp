@@ -2127,7 +2127,6 @@ private:
     void clearWebSession(const QString &platform) {
         if (!webProfile_) return;
         const QString host = platform == QStringLiteral("kick") ? QStringLiteral("kick.com") : QStringLiteral("twitch.tv");
-        const QUrl origin(QStringLiteral("https://%1").arg(host));
         QList<QNetworkCookie> matchingCookies;
         for (const QNetworkCookie &cookie : webCookies_) {
             QString domain = QString::fromUtf8(cookie.domain()).trimmed().toLower();
@@ -2135,7 +2134,7 @@ private:
             if (domain == host || domain.endsWith(QStringLiteral(".") + host)) matchingCookies.append(cookie);
         }
         auto *store = webProfile_->cookieStore();
-        for (const QNetworkCookie &cookie : matchingCookies) store->deleteCookie(cookie, origin);
+        for (const QNetworkCookie &cookie : matchingCookies) store->deleteCookie(cookie);
         if (chatView_ && !currentUrl_.isEmpty()) {
             const bool samePlatform = platform == QStringLiteral("kick")
                 ? currentUrl_.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)
