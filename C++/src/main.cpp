@@ -54,10 +54,8 @@
 #include <QWindow>
 #include <QScreen>
 #include <QPixmap>
-#include <QWebEnginePage>
-#include <QWebEngineView>
-#include <QPalette>
-#include <QEventLoop>
+#include <wrl.h>
+#include <WebView2.h>
 #include <QThread>
 #include <QCryptographicHash>
 #include <QSaveFile>
@@ -75,6 +73,8 @@
 #include <string>
 #include <QEnterEvent>
 #include <windows.h>
+#include <wrl.h>
+#include <WebView2.h>
 
 namespace streamlinkapp {
 
@@ -1154,6 +1154,154 @@ private:
     bool shuttingDown_ = false;
 };
 
+class WebView2Host : public QWidget {
+public:
+    explicit WebView2Host(QWidget *parent = nullptr) : QWidget(parent) {
+        setAttribute(Qt::WA_NativeWindow);
+        setAttribute(Qt::WA_StyledBackground, true);
+        setStyleSheet(QStringLiteral("background-color: #0E0E10;"));
+        setMinimumSize(1, 1);
+    }
+
+    ~WebView2Host() override {
+        if (controller_) controller_->Close();
+        webView_.Reset();
+        controller_.Reset();
+        environment_.Reset();
+        if (loader_) FreeLibrary(loader_);
+        if (comInitialized_) CoUninitialize();
+    }
+
+    bool initialize() {
+        if (initialized_ || initializing_) return initialized_;
+        initializing_ = true;
+        const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(comResult)) comInitialized_ = true;
+        else if (comResult != RPC_E_CHANGED_MODE) {
+            error_ = QStringLiteral("Не удалось инициализировать COM: 0x%1").arg(static_cast<quint32>(comResult), 8, 16, QLatin1Char('0'));
+            initializing_ = false;
+            return false;
+        }
+        const QString loaderPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("WebView2Loader.dll"));
+        loader_ = LoadLibraryW(QDir::toNativeSeparators(loaderPath).toStdWString().c_str());
+        if (!loader_) {
+            error_ = QStringLiteral("Не найден WebView2Loader.dll: %1").arg(win32ErrorText(GetLastError()));
+            initializing_ = false;
+            return false;
+        }
+        using CreateEnvironmentFn = HRESULT (STDAPICALLTYPE *)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions *, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *);
+        auto createEnvironment = reinterpret_cast<CreateEnvironmentFn>(GetProcAddress(loader_, "CreateCoreWebView2EnvironmentWithOptions"));
+        if (!createEnvironment) {
+            error_ = QStringLiteral("В WebView2Loader.dll отсутствует CreateCoreWebView2EnvironmentWithOptions.");
+            initializing_ = false;
+            return false;
+        }
+        QPointer<WebView2Host> self(this);
+        const HRESULT result = createEnvironment(nullptr, nullptr, nullptr,
+            Microsoft::WRL::Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+                [self](HRESULT result, ICoreWebView2Environment *environment) -> HRESULT {
+                    if (!self) return S_OK;
+                    self->initializing_ = false;
+                    if (FAILED(result) || !environment) {
+                        self->error_ = QStringLiteral("Не удалось создать среду Microsoft Edge WebView2: 0x%1").arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0'));
+                        return S_OK;
+                    }
+                    self->environment_ = environment;
+                    const HWND parentHwnd = reinterpret_cast<HWND>(self->winId());
+                    self->environment_->CreateCoreWebView2Controller(parentHwnd,
+                        Microsoft::WRL::Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                            [self](HRESULT controllerResult, ICoreWebView2Controller *controller) -> HRESULT {
+                                if (!self) return S_OK;
+                                if (FAILED(controllerResult) || !controller) {
+                                    self->error_ = QStringLiteral("Не удалось создать WebView2 Controller: 0x%1").arg(static_cast<quint32>(controllerResult), 8, 16, QLatin1Char('0'));
+                                    return S_OK;
+                                }
+                                self->controller_ = controller;
+                                self->controller_->get_CoreWebView2(&self->webView_);
+                                if (!self->webView_) {
+                                    self->error_ = QStringLiteral("WebView2 Core не создан.");
+                                    return S_OK;
+                                }
+                                COREWEBVIEW2_COLOR background{255, 14, 14, 16};
+                                self->controller_->put_DefaultBackgroundColor(background);
+                                self->initialized_ = true;
+                                self->updateBounds();
+                                self->controller_->put_IsVisible(self->isVisible() ? TRUE : FALSE);
+                                if (!self->pendingUrl_.isEmpty()) self->navigatePending();
+                                return S_OK;
+                            }).Get());
+                    return S_OK;
+                }).Get());
+        if (FAILED(result)) {
+            error_ = QStringLiteral("Ошибка запуска WebView2: 0x%1").arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0'));
+            initializing_ = false;
+            return false;
+        }
+        return true;
+    }
+
+    void setUrl(const QUrl &url) {
+        pendingUrl_ = url;
+        if (!initialized_) {
+            initialize();
+            return;
+        }
+        navigatePending();
+    }
+
+    void clearAndHide() {
+        pendingUrl_ = QUrl(QStringLiteral("about:blank"));
+        if (webView_) webView_->Navigate(L"about:blank");
+        if (controller_) controller_->put_IsVisible(FALSE);
+    }
+
+    bool initialized() const { return initialized_; }
+    QString error() const { return error_; }
+
+protected:
+    void showEvent(QShowEvent *event) override {
+        QWidget::showEvent(event);
+        initialize();
+        if (controller_) {
+            updateBounds();
+            controller_->put_IsVisible(TRUE);
+        }
+    }
+
+    void hideEvent(QHideEvent *event) override {
+        if (controller_) controller_->put_IsVisible(FALSE);
+        QWidget::hideEvent(event);
+    }
+
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        updateBounds();
+    }
+
+private:
+    void updateBounds() {
+        if (!controller_) return;
+        RECT bounds{0, 0, width(), height()};
+        controller_->put_Bounds(bounds);
+    }
+
+    void navigatePending() {
+        if (!webView_ || pendingUrl_.isEmpty()) return;
+        const std::wstring target = pendingUrl_.toString(QUrl::FullyEncoded).toStdWString();
+        webView_->Navigate(target.c_str());
+    }
+
+    HMODULE loader_ = nullptr;
+    Microsoft::WRL::ComPtr<ICoreWebView2Environment> environment_;
+    Microsoft::WRL::ComPtr<ICoreWebView2Controller> controller_;
+    Microsoft::WRL::ComPtr<ICoreWebView2> webView_;
+    QUrl pendingUrl_;
+    QString error_;
+    bool initialized_ = false;
+    bool initializing_ = false;
+    bool comInitialized_ = false;
+};
+
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow() {
@@ -1649,14 +1797,7 @@ private:
         chatHeaderLayout->addWidget(chatTitle);
         chatHeaderLayout->addStretch();
         chatLayout->addWidget(chatHeader);
-        chatView_ = new QWebEngineView(chatPanel_);
-        chatView_->setAttribute(Qt::WA_StyledBackground, true);
-        chatView_->setStyleSheet(QStringLiteral("background-color: #0E0E10;"));
-        QPalette chatPalette = chatView_->palette();
-        chatPalette.setColor(QPalette::Window, QColor(14, 14, 16));
-        chatView_->setPalette(chatPalette);
-        chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
-        chatView_->setUrl(QUrl(QStringLiteral("about:blank")));
+        chatView_ = new WebView2Host(chatPanel_);
         chatLayout->addWidget(chatView_, 1);
         chatPanel_->hide();
         bodyLayout->addWidget(mainArea_, 1);
@@ -1873,11 +2014,7 @@ private:
         if (!chatPanelVisible_ || currentUrl_.isEmpty() || !chatView_) return;
         const QUrl target(activeChatUrl());
         if (!target.isValid() || target.isEmpty()) return;
-        chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
-        if (chatView_->url() != target) {
-            chatView_->stop();
-            chatView_->setUrl(target);
-        }
+        chatView_->setUrl(target);
     }
 
     void updateChatForActiveChannel() {
@@ -1907,11 +2044,7 @@ private:
             chatButton_->setChecked(false);
             chatButton_->setEnabled(false);
         }
-        if (chatView_) {
-            chatView_->stop();
-            chatView_->setUrl(QUrl(QStringLiteral("about:blank")));
-            chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
-        }
+        if (chatView_) chatView_->clearAndHide();
     }
 
     void setLoading(bool loading) {
@@ -2536,7 +2669,7 @@ private:
     QLabel *infoSeparator_ = nullptr;
     QLabel *infoCategory_ = nullptr;
     QWidget *chatPanel_ = nullptr;
-    QWebEngineView *chatView_ = nullptr;
+    WebView2Host *chatView_ = nullptr;
     QWidget *controlBar_ = nullptr;
     QPushButton *playButton_ = nullptr;
     QPushButton *volumeButton_ = nullptr;
@@ -2553,25 +2686,13 @@ private:
     QVariantAnimation *sidebarAnimation_ = nullptr;
 };
 
-int runWebEngineSmokeTest() {
-    QWebEngineView view;
-    view.resize(480, 320);
-    QEventLoop loop;
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    bool loaded = false;
-    QObject::connect(&view, &QWebEngineView::loadFinished, &loop, [&](bool success) {
-        loaded = success;
-        loop.quit();
-    });
-    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    view.show();
-    view.setUrl(QUrl(QStringLiteral("data:text/html,%3Chtml%3E%3Cbody%3Ewebengine-ready%3C/body%3E%3C/html%3E")));
-    timeout.start(20000);
-    loop.exec();
-    view.stop();
-    view.hide();
-    return loaded ? 0 : 6;
+int runWebView2SmokeTest() {
+    const QString loaderPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("WebView2Loader.dll"));
+    HMODULE loader = LoadLibraryW(QDir::toNativeSeparators(loaderPath).toStdWString().c_str());
+    if (!loader) return 6;
+    const bool available = GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions") != nullptr;
+    FreeLibrary(loader);
+    return available ? 0 : 7;
 }
 
 int runVlcSmokeTest() {
@@ -2633,10 +2754,9 @@ int runVlcSmokeTest() {
 
 int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
-        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--webengine-smoke-test")) {
-            QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
-            QApplication app(argc, argv);
-            return streamlinkapp::runWebEngineSmokeTest();
+        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--webview2-smoke-test")) {
+            QCoreApplication app(argc, argv);
+            return streamlinkapp::runWebView2SmokeTest();
         }
         if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--smoke-test")) {
             std::fprintf(stderr, "Smoke-test argument detected.\n");
