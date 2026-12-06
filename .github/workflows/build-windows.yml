@@ -31,7 +31,7 @@ jobs:
           archives: qtbase qtsvg
           cache: true
 
-      - name: Download VLC runtime and SDK
+      - name: Download VLC runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -39,22 +39,25 @@ jobs:
           $extract = Join-Path $env:RUNNER_TEMP 'vlc-package'
           Invoke-WebRequest 'https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.24-win64.7z' -OutFile $archive
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne '1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f') { throw \"VLC archive checksum mismatch: $hash\" }
+          if ($hash -ne '1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f') { throw "VLC archive checksum mismatch: $hash" }
           $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
-          if (-not (Test-Path $sevenZip)) { $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source }
-          if (-not $sevenZip) { throw '7-Zip extractor not found on runner' }
-          & $sevenZip x $archive \"-o$extract\" -y | Out-Null
+          if (-not (Test-Path $sevenZip)) {
+            $sevenZipCommand = Get-Command 7z.exe -ErrorAction SilentlyContinue
+            if ($sevenZipCommand) { $sevenZip = $sevenZipCommand.Source }
+          }
+          if (-not (Test-Path $sevenZip)) { throw '7-Zip extractor not found on runner' }
+          & $sevenZip x $archive "-o$extract" -y | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'VLC archive extraction failed' }
-          $header = Get-ChildItem -Path $extract -Filter 'vlc.h' -Recurse | Select-Object -First 1
-          if (-not $header) { throw 'VLC SDK header vlc/vlc.h not found' }
-          $vlcRoot = $header.Directory.Parent.Parent.Parent.FullName
-          if (-not (Test-Path (Join-Path $vlcRoot 'sdk/lib/libvlc.lib'))) { throw 'VLC import library not found' }
-          "VLC_ROOT=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $libvlc = Get-ChildItem -Path $extract -Filter 'libvlc.dll' -Recurse | Select-Object -First 1
+          if (-not $libvlc) { throw 'VLC runtime libvlc.dll not found' }
+          $vlcRoot = $libvlc.Directory.FullName
+          if (-not (Test-Path (Join-Path $vlcRoot 'libvlccore.dll'))) { throw 'VLC runtime libvlccore.dll not found beside libvlc.dll' }
+          if (-not (Test-Path (Join-Path $vlcRoot 'plugins'))) { throw 'VLC plugins directory not found beside libvlc.dll' }
           "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Configure CMake
         shell: pwsh
-        run: cmake -S C++ -B build -A x64 -DVLC_ROOT="$env:VLC_ROOT" -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build Release
         run: cmake --build build --config Release --parallel
