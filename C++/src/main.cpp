@@ -6,6 +6,7 @@
 #include <QPushButton>
 #include <QLineEdit>
 #include <QComboBox>
+#include <QAbstractItemView>
 #include <QSlider>
 #include <QScrollArea>
 #include <QVBoxLayout>
