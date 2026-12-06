@@ -2424,7 +2424,7 @@ private:
             if (session != sessionId_ || closing_ || !processGuard || resolver_ != processGuard) return;
             const QString partialError = QString::fromUtf8(processGuard->readAllStandardError()).trimmed();
             writeVlcLog(QStringLiteral("Streamlink resolution timed out after 30 seconds."));
-            if (!partialError.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stderr before timeout:\\n%1").arg(partialError));
+            if (!partialError.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stderr before timeout:\n%1").arg(partialError));
             killCurrentResolver();
             onStreamError(QStringLiteral("Таймаут Streamlink (30с)"), session);
         });
@@ -2441,16 +2441,16 @@ private:
             }
             const QString out = QString::fromUtf8(processGuard->readAllStandardOutput()).trimmed();
             const QString error = QString::fromUtf8(processGuard->readAllStandardError()).trimmed();
-            const QString streamUrl = out.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
+            const QString streamUrl = out.split(QRegularExpression(QStringLiteral("[\\r\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
             const QString exitStatusText = exitStatus == QProcess::NormalExit ? QStringLiteral("normal") : QStringLiteral("crashed");
             writeVlcLog(QStringLiteral("Streamlink exited: code=%1, status=%2").arg(exitCode).arg(exitStatusText));
-            if (!error.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stderr:\\n%1").arg(error));
+            if (!error.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stderr:\n%1").arg(error));
             if (out.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stdout is empty."));
             resolver_ = nullptr;
             processGuard->deleteLater();
             if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
                 QString message = error.isEmpty() ? out : error;
-                message = message.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
+                message = message.split(QRegularExpression(QStringLiteral("[\\r\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
                 if (message.isEmpty()) message = exitStatus == QProcess::CrashExit
                     ? QStringLiteral("Streamlink аварийно завершился")
                     : QStringLiteral("Streamlink завершился с кодом %1").arg(exitCode);
