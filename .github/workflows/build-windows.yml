@@ -35,10 +35,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'vlc-win64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'vlc-win64.7z'
           $extract = Join-Path $env:RUNNER_TEMP 'vlc-package'
-          Invoke-WebRequest 'https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.24-win64.zip' -OutFile $archive
-          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          Invoke-WebRequest 'https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.24-win64.7z' -OutFile $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f') { throw \"VLC archive checksum mismatch: $hash\" }
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (-not (Test-Path $sevenZip)) { $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source }
+          if (-not $sevenZip) { throw '7-Zip extractor not found on runner' }
+          & $sevenZip x $archive \"-o$extract\" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'VLC archive extraction failed' }
           $header = Get-ChildItem -Path $extract -Filter 'vlc.h' -Recurse | Select-Object -First 1
           if (-not $header) { throw 'VLC SDK header vlc/vlc.h not found' }
           $vlcRoot = $header.Directory.Parent.Parent.Parent.FullName
