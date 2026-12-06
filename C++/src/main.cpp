@@ -1,7 +1,6 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QMainWindow>
-#include <QDialog>
 #include <QWebEngineView>
 #include <QWebEngineProfile>
 #include <QWebEnginePage>
@@ -1242,98 +1241,148 @@ private:
     bool shuttingDown_ = false;
 };
 
-class AccountsDialog : public QDialog {
+class AccountsOverlay : public QWidget {
     Q_OBJECT
 public:
     using ClearSessionCallback = std::function<void(const QString &)>;
 
-    explicit AccountsDialog(QWebEngineProfile *profile, QWidget *parent, ClearSessionCallback clearSession)
-        : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint), profile_(profile), clearSession_(std::move(clearSession)) {
-        setObjectName(QStringLiteral("accountsDialog"));
-        setWindowModality(Qt::WindowModal);
-        setModal(true);
-        setAttribute(Qt::WA_TranslucentBackground, true);
-        resize(920, 660);
-        setMinimumSize(760, 520);
+    explicit AccountsOverlay(QWebEngineProfile *profile, QWidget *parent, ClearSessionCallback clearSession)
+        : QWidget(parent), profile_(profile), clearSession_(std::move(clearSession)) {
+        setObjectName(QStringLiteral("accountsOverlay"));
+        setAttribute(Qt::WA_StyledBackground, true);
+        setAttribute(Qt::WA_NativeWindow, true);
+        setFocusPolicy(Qt::StrongFocus);
         setStyleSheet(QStringLiteral(R"QSS(
-            QDialog#accountsDialog { background: transparent; color: #efeff1; }
-            QWidget#accountsCard { background-color: #18181b; border: 1px solid #2e2e34; border-radius: 10px; }
+            QWidget#accountsOverlay { background-color: rgba(0, 0, 0, 170); }
+            QWidget#accountsCard { background-color: #18181B; border: 1px solid #2A2A32; border-radius: 12px; }
             QLabel#accountsTitle { color: #efeff1; font-size: 14px; font-weight: 700; background: transparent; }
             QLabel#accountsStatus { color: #adadb8; font-size: 11px; background: transparent; }
-            QPushButton#accountsTab { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a2e; border-radius: 6px; padding: 7px 16px; font-size: 12px; font-weight: 600; }
+            QPushButton#accountsTab { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a32; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 600; }
             QPushButton#accountsTab:hover { background-color: #2f2f35; }
             QPushButton#accountsTab:checked { background-color: #2b2240; border: 1px solid #9147ff; }
-            QPushButton#accountsLogout { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a2e; border-radius: 6px; padding: 7px 12px; font-size: 11px; font-weight: 600; }
+            QPushButton#accountsLogout { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a32; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 600; }
             QPushButton#accountsLogout:hover { background-color: #3a2528; border-color: #8e343d; }
-            QPushButton#accountsClose { background: transparent; color: #adadb8; border: none; border-radius: 5px; font-size: 18px; }
+            QPushButton#accountsClose { background: transparent; color: #adadb8; border: none; border-radius: 5px; font-size: 22px; }
             QPushButton#accountsClose:hover { background-color: #eb0400; color: #ffffff; }
-            QWebEngineView { background-color: #0e0e10; border: none; }
+            QWebEngineView#accountsWebView { background-color: #0e0e10; border: none; }
         )QSS"));
 
         auto *root = new QVBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
-        auto *card = new QWidget(this);
-        card->setObjectName(QStringLiteral("accountsCard"));
-        auto *cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 10, 14, 12);
-        cardLayout->setSpacing(10);
+        root->addStretch(1);
+
+        auto *centerRow = new QHBoxLayout;
+        centerRow->setContentsMargins(0, 0, 0, 0);
+        centerRow->addStretch(1);
+
+        card_ = new QWidget(this);
+        card_->setObjectName(QStringLiteral("accountsCard"));
+        card_->setAttribute(Qt::WA_StyledBackground, true);
+        card_->setFixedSize(460, 620);
+
+        auto *cardLayout = new QVBoxLayout(card_);
+        cardLayout->setContentsMargins(14, 12, 14, 12);
+        cardLayout->setSpacing(8);
 
         auto *header = new QHBoxLayout;
         header->setContentsMargins(2, 0, 0, 0);
-        auto *title = new QLabel(QStringLiteral("АККАУНТЫ"), card);
+        header->setSpacing(0);
+
+        auto *title = new QLabel(QStringLiteral("Аккаунты"), card_);
         title->setObjectName(QStringLiteral("accountsTitle"));
         header->addWidget(title);
         header->addStretch();
-        auto *closeButton = new QPushButton(QStringLiteral("×"), card);
+
+        auto *closeButton = new QPushButton(QStringLiteral("×"), card_);
         closeButton->setObjectName(QStringLiteral("accountsClose"));
-        closeButton->setFixedSize(30, 28);
+        closeButton->setFixedSize(30, 30);
         closeButton->setCursor(Qt::PointingHandCursor);
         closeButton->setFocusPolicy(Qt::NoFocus);
-        connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
+        connect(closeButton, &QPushButton::clicked, this, &AccountsOverlay::closeRequested);
         header->addWidget(closeButton);
         cardLayout->addLayout(header);
 
         auto *toolbar = new QHBoxLayout;
         toolbar->setContentsMargins(0, 0, 0, 0);
         toolbar->setSpacing(8);
-        twitchButton_ = new QPushButton(QStringLiteral("Twitch"), card);
-        kickButton_ = new QPushButton(QStringLiteral("Kick"), card);
+
+        twitchButton_ = new QPushButton(QStringLiteral("Twitch"), card_);
+        kickButton_ = new QPushButton(QStringLiteral("Kick"), card_);
+
         for (QPushButton *button : {twitchButton_, kickButton_}) {
             button->setObjectName(QStringLiteral("accountsTab"));
             button->setCheckable(true);
             button->setCursor(Qt::PointingHandCursor);
             button->setFocusPolicy(Qt::NoFocus);
             button->setFixedHeight(34);
+            button->setMinimumWidth(72);
         }
+
         connect(twitchButton_, &QPushButton::clicked, this, [this] { selectPlatform(QStringLiteral("twitch")); });
         connect(kickButton_, &QPushButton::clicked, this, [this] { selectPlatform(QStringLiteral("kick")); });
+
         toolbar->addWidget(twitchButton_);
         toolbar->addWidget(kickButton_);
         toolbar->addStretch();
-        logoutButton_ = new QPushButton(QStringLiteral("Выйти / Очистить сессию"), card);
+
+        logoutButton_ = new QPushButton(QStringLiteral("Выйти"), card_);
         logoutButton_->setObjectName(QStringLiteral("accountsLogout"));
         logoutButton_->setCursor(Qt::PointingHandCursor);
         logoutButton_->setFocusPolicy(Qt::NoFocus);
         logoutButton_->setFixedHeight(34);
-        connect(logoutButton_, &QPushButton::clicked, this, &AccountsDialog::clearSelectedSession);
+        connect(logoutButton_, &QPushButton::clicked, this, &AccountsOverlay::clearSelectedSession);
         toolbar->addWidget(logoutButton_);
         cardLayout->addLayout(toolbar);
 
-        view_ = new QWebEngineView(card);
+        view_ = new QWebEngineView(card_);
         view_->setObjectName(QStringLiteral("accountsWebView"));
         view_->setPage(new QWebEnginePage(profile_, view_));
         view_->page()->setBackgroundColor(QColor(14, 14, 16));
         view_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
         view_->page()->settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
         view_->setContextMenuPolicy(Qt::NoContextMenu);
+        view_->setMinimumSize(420, 480);
+        view_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         cardLayout->addWidget(view_, 1);
 
-        status_ = new QLabel(QStringLiteral("Войдите в аккаунт. Сессия сохраняется между запусками приложения."), card);
+        status_ = new QLabel(QStringLiteral("Войдите в аккаунт. Сессия сохраняется между запусками приложения."), card_);
         status_->setObjectName(QStringLiteral("accountsStatus"));
+        status_->setFixedHeight(18);
         cardLayout->addWidget(status_);
-        root->addWidget(card);
+
+        centerRow->addWidget(card_);
+        centerRow->addStretch(1);
+        root->addLayout(centerRow);
+        root->addStretch(1);
+
         selectPlatform(QStringLiteral("twitch"));
+    }
+
+    void raiseCard() {
+        if (card_) card_->raise();
+    }
+
+signals:
+    void closeRequested();
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && card_ && !card_->geometry().contains(event->pos())) {
+            emit closeRequested();
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent *event) override {
+        if (event->key() == Qt::Key_Escape) {
+            emit closeRequested();
+            event->accept();
+            return;
+        }
+        QWidget::keyPressEvent(event);
     }
 
 private:
@@ -1367,6 +1416,7 @@ private:
 
     QWebEngineProfile *profile_ = nullptr;
     ClearSessionCallback clearSession_;
+    QWidget *card_ = nullptr;
     QWebEngineView *view_ = nullptr;
     QPushButton *twitchButton_ = nullptr;
     QPushButton *kickButton_ = nullptr;
@@ -1374,7 +1424,6 @@ private:
     QLabel *status_ = nullptr;
     QString platform_ = QStringLiteral("twitch");
 };
-
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow() {
@@ -1484,13 +1533,22 @@ protected:
     void resizeEvent(QResizeEvent *event) override {
         QMainWindow::resizeEvent(event);
         if (modalOpen_) syncModalGeometry();
-        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+        if (accountsOverlay_ && centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
+        QTimer::singleShot(0, this, [this] {
+            updateOverlayGeometry();
+            syncBadgePosition();
+            if (accountsOverlay_ && centralWidget()) {
+                accountsOverlay_->setGeometry(centralWidget()->rect());
+                if (accountsOverlay_->isVisible()) accountsOverlay_->raise();
+            }
+        });
     }
     bool eventFilter(QObject *object, QEvent *event) override {
         const QEvent::Type type = event->type();
         if (type == QEvent::KeyPress) {
             auto *key = static_cast<QKeyEvent *>(event);
             if (key->key() == Qt::Key_Escape) {
+                if (accountsOverlay_ && accountsOverlay_->isVisible()) { closeAccountsDialog(); return true; }
                 if (modalOpen_) { closeAddModal(); return true; }
                 if (fullscreenMode_) { toggleFullscreen(); return true; }
             }
@@ -1522,7 +1580,10 @@ protected:
     }
     void showEvent(QShowEvent *event) override {
         QMainWindow::showEvent(event);
-        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
+        QTimer::singleShot(0, this, [this] {
+            updateOverlayGeometry();
+            if (accountsOverlay_ && centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
+        });
     }
     void closeEvent(QCloseEvent *event) override {
         closing_ = true;
@@ -1706,9 +1767,13 @@ private:
         auto *root = new QVBoxLayout(central);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
-        titleBar_ = new TitleBar(this);
-        root->addWidget(titleBar_);
-        auto *body = new QWidget(central);
+        contentRoot_ = new QWidget(central);
+        auto *contentLayout = new QVBoxLayout(contentRoot_);
+        contentLayout->setContentsMargins(0, 0, 0, 0);
+        contentLayout->setSpacing(0);
+        titleBar_ = new TitleBar(contentRoot_);
+        contentLayout->addWidget(titleBar_);
+        auto *body = new QWidget(contentRoot_);
         auto *bodyLayout = new QHBoxLayout(body);
         bodyLayout->setContentsMargins(0, 0, 0, 0);
         bodyLayout->setSpacing(0);
@@ -1898,8 +1963,13 @@ private:
         chatPanel_->hide();
         bodyLayout->addWidget(mainArea_, 1);
         bodyLayout->addWidget(chatPanel_);
-        root->addWidget(body, 1);
+        contentLayout->addWidget(body, 1);
+        root->addWidget(contentRoot_);
         setCentralWidget(central);
+        accountsOverlay_ = new AccountsOverlay(webProfile_, central, [this](const QString &platform) { clearWebSession(platform); });
+        accountsOverlay_->setGeometry(central->rect());
+        accountsOverlay_->hide();
+        connect(accountsOverlay_, &AccountsOverlay::closeRequested, this, [this] { closeAccountsDialog(); });
     }
 
     QVector<ChannelEntry> loadChannels() const {
@@ -2145,12 +2215,32 @@ private:
     }
 
     void showAccountsDialog() {
-        if (closing_ || !webProfile_) return;
-        AccountsDialog dialog(webProfile_, this, [this](const QString &platform) { clearWebSession(platform); });
-        const QRect parentGeometry = frameGeometry();
-        dialog.move(parentGeometry.center() - QPoint(dialog.width() / 2, dialog.height() / 2));
-        dialog.exec();
-        if (chatPanelVisible_ && !currentUrl_.isEmpty() && chatView_) loadActiveChat();
+        if (closing_ || !webProfile_ || !accountsOverlay_ || !contentRoot_ || accountsOverlay_->isVisible()) return;
+        if (centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
+        accountsBlurEffect_ = new QGraphicsBlurEffect(contentRoot_);
+        accountsBlurEffect_->setBlurRadius(12.0);
+        contentRoot_->setGraphicsEffect(accountsBlurEffect_);
+        accountsBlurEffect_->setEnabled(true);
+        accountsOverlay_->show();
+        accountsOverlay_->raise();
+        accountsOverlay_->raiseCard();
+        accountsOverlay_->setFocus(Qt::OtherFocusReason);
+    }
+
+    void closeAccountsDialog() {
+        if (!accountsOverlay_) return;
+        const bool wasVisible = accountsOverlay_->isVisible();
+        accountsOverlay_->hide();
+        if (accountsBlurEffect_) {
+            accountsBlurEffect_->setEnabled(false);
+            if (contentRoot_) contentRoot_->setGraphicsEffect(nullptr);
+            accountsBlurEffect_ = nullptr;
+        }
+        if (!wasVisible) return;
+        if (chatPanelVisible_ && !currentUrl_.isEmpty() && chatView_) {
+            QTimer::singleShot(0, this, [this] { loadActiveChat(); });
+        }
+        activateWindow();
     }
 
     QString activeChatUrl() const {
@@ -2820,6 +2910,7 @@ private:
     QNetworkAccessManager *network_ = nullptr;
     QWebEngineProfile *webProfile_ = nullptr;
     QHash<QString, QNetworkCookie> webCookies_;
+    QGraphicsBlurEffect *accountsBlurEffect_ = nullptr;
     libvlc_instance_t *vlc_ = nullptr;
     libvlc_media_player_t *player_ = nullptr;
     QString startupError_;
@@ -2847,6 +2938,8 @@ private:
     bool modalOpen_ = false;
     bool chatPanelVisible_ = false;
 
+    QWidget *contentRoot_ = nullptr;
+    AccountsOverlay *accountsOverlay_ = nullptr;
     TitleBar *titleBar_ = nullptr;
     QWidget *sidebar_ = nullptr;
     QWidget *sidebarHeader_ = nullptr;
