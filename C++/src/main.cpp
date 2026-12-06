@@ -2283,7 +2283,7 @@ private:
         webdriverScript.setWorldId(QWebEngineScript::MainWorld);
         webdriverScript.setRunsOnSubFrames(true);
         webdriverScript.setSourceCode(QStringLiteral("(function(){try{Object.defineProperty(Navigator.prototype,'webdriver',{get:()=>undefined,configurable:true});Object.defineProperty(navigator,'webdriver',{get:()=>undefined,configurable:true});}catch(e){}})();"));
-        webProfile_->scripts().insert(webdriverScript);
+        webProfile_->scripts()->insert(webdriverScript);
         webProfile_->setPersistentStoragePath(storagePath);
         webProfile_->setCachePath(cachePath);
         webProfile_->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
