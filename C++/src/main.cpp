@@ -56,12 +56,108 @@
 #include <algorithm>
 #include <memory>
 #include <cstdlib>
+#include <cstdint>
 #include <string>
 #include <QEnterEvent>
 #include <windows.h>
-#include <vlc/vlc.h>
 
 namespace streamlinkapp {
+
+struct libvlc_instance_t;
+struct libvlc_media_player_t;
+struct libvlc_media_t;
+
+class LibVlcApi {
+public:
+    using NewFn = libvlc_instance_t *(__cdecl *)(int, const char *const *);
+    using InstanceReleaseFn = void (__cdecl *)(libvlc_instance_t *);
+    using PlayerNewFn = libvlc_media_player_t *(__cdecl *)(libvlc_instance_t *);
+    using PlayerReleaseFn = void (__cdecl *)(libvlc_media_player_t *);
+    using PlayerSetHwndFn = void (__cdecl *)(libvlc_media_player_t *, void *);
+    using PlayerToggleInputFn = void (__cdecl *)(libvlc_media_player_t *, unsigned int);
+    using MediaNewLocationFn = libvlc_media_t *(__cdecl *)(libvlc_instance_t *, const char *);
+    using PlayerSetMediaFn = void (__cdecl *)(libvlc_media_player_t *, libvlc_media_t *);
+    using MediaReleaseFn = void (__cdecl *)(libvlc_media_t *);
+    using AudioSetVolumeFn = int (__cdecl *)(libvlc_media_player_t *, int);
+    using PlayerPlayFn = int (__cdecl *)(libvlc_media_player_t *);
+    using PlayerGetTimeFn = int64_t (__cdecl *)(libvlc_media_player_t *);
+    using VideoGetSizeFn = int (__cdecl *)(libvlc_media_player_t *, unsigned int, unsigned int *, unsigned int *);
+    using PlayerSetPauseFn = void (__cdecl *)(libvlc_media_player_t *, int);
+
+    bool load(const QString &appDir) {
+        if (module_) return ready_;
+        const QString path = QDir(appDir).filePath(QStringLiteral("libvlc.dll"));
+        module_ = LoadLibraryExW(QDir::toNativeSeparators(path).toStdWString().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!module_) return false;
+        newInstance = resolve<NewFn>("libvlc_new");
+        instanceRelease = resolve<InstanceReleaseFn>("libvlc_release");
+        playerNew = resolve<PlayerNewFn>("libvlc_media_player_new");
+        playerRelease = resolve<PlayerReleaseFn>("libvlc_media_player_release");
+        playerStop = resolve<PlayerReleaseFn>("libvlc_media_player_stop");
+        playerSetHwnd = resolve<PlayerSetHwndFn>("libvlc_media_player_set_hwnd");
+        videoSetMouseInput = resolve<PlayerToggleInputFn>("libvlc_video_set_mouse_input");
+        videoSetKeyInput = resolve<PlayerToggleInputFn>("libvlc_video_set_key_input");
+        mediaNewLocation = resolve<MediaNewLocationFn>("libvlc_media_new_location");
+        playerSetMedia = resolve<PlayerSetMediaFn>("libvlc_media_player_set_media");
+        mediaRelease = resolve<MediaReleaseFn>("libvlc_media_release");
+        audioSetVolume = resolve<AudioSetVolumeFn>("libvlc_audio_set_volume");
+        playerPlay = resolve<PlayerPlayFn>("libvlc_media_player_play");
+        playerGetTime = resolve<PlayerGetTimeFn>("libvlc_media_player_get_time");
+        videoGetSize = resolve<VideoGetSizeFn>("libvlc_video_get_size");
+        playerSetPause = resolve<PlayerSetPauseFn>("libvlc_media_player_set_pause");
+        ready_ = newInstance && instanceRelease && playerNew && playerRelease && playerStop && playerSetHwnd && videoSetMouseInput && videoSetKeyInput && mediaNewLocation && playerSetMedia && mediaRelease && audioSetVolume && playerPlay && playerGetTime && videoGetSize && playerSetPause;
+        if (!ready_) {
+            FreeLibrary(module_);
+            module_ = nullptr;
+        }
+        return ready_;
+    }
+
+    NewFn newInstance = nullptr;
+    InstanceReleaseFn instanceRelease = nullptr;
+    PlayerNewFn playerNew = nullptr;
+    PlayerReleaseFn playerRelease = nullptr;
+    PlayerReleaseFn playerStop = nullptr;
+    PlayerSetHwndFn playerSetHwnd = nullptr;
+    PlayerToggleInputFn videoSetMouseInput = nullptr;
+    PlayerToggleInputFn videoSetKeyInput = nullptr;
+    MediaNewLocationFn mediaNewLocation = nullptr;
+    PlayerSetMediaFn playerSetMedia = nullptr;
+    MediaReleaseFn mediaRelease = nullptr;
+    AudioSetVolumeFn audioSetVolume = nullptr;
+    PlayerPlayFn playerPlay = nullptr;
+    PlayerGetTimeFn playerGetTime = nullptr;
+    VideoGetSizeFn videoGetSize = nullptr;
+    PlayerSetPauseFn playerSetPause = nullptr;
+
+private:
+    template<typename T>
+    T resolve(const char *name) const {
+        return reinterpret_cast<T>(GetProcAddress(module_, name));
+    }
+
+    HMODULE module_ = nullptr;
+    bool ready_ = false;
+};
+
+LibVlcApi g_vlcApi;
+
+libvlc_instance_t *libvlc_new(int argc, const char *const *argv) { return g_vlcApi.newInstance ? g_vlcApi.newInstance(argc, argv) : nullptr; }
+void libvlc_release(libvlc_instance_t *instance) { if (g_vlcApi.instanceRelease) g_vlcApi.instanceRelease(instance); }
+libvlc_media_player_t *libvlc_media_player_new(libvlc_instance_t *instance) { return g_vlcApi.playerNew ? g_vlcApi.playerNew(instance) : nullptr; }
+void libvlc_media_player_release(libvlc_media_player_t *player) { if (g_vlcApi.playerRelease) g_vlcApi.playerRelease(player); }
+void libvlc_media_player_stop(libvlc_media_player_t *player) { if (g_vlcApi.playerStop) g_vlcApi.playerStop(player); }
+void libvlc_media_player_set_hwnd(libvlc_media_player_t *player, void *hwnd) { if (g_vlcApi.playerSetHwnd) g_vlcApi.playerSetHwnd(player, hwnd); }
+void libvlc_video_set_mouse_input(libvlc_media_player_t *player, unsigned int enabled) { if (g_vlcApi.videoSetMouseInput) g_vlcApi.videoSetMouseInput(player, enabled); }
+void libvlc_video_set_key_input(libvlc_media_player_t *player, unsigned int enabled) { if (g_vlcApi.videoSetKeyInput) g_vlcApi.videoSetKeyInput(player, enabled); }
+libvlc_media_t *libvlc_media_new_location(libvlc_instance_t *instance, const char *location) { return g_vlcApi.mediaNewLocation ? g_vlcApi.mediaNewLocation(instance, location) : nullptr; }
+void libvlc_media_player_set_media(libvlc_media_player_t *player, libvlc_media_t *media) { if (g_vlcApi.playerSetMedia) g_vlcApi.playerSetMedia(player, media); }
+void libvlc_media_release(libvlc_media_t *media) { if (g_vlcApi.mediaRelease) g_vlcApi.mediaRelease(media); }
+int libvlc_audio_set_volume(libvlc_media_player_t *player, int volume) { return g_vlcApi.audioSetVolume ? g_vlcApi.audioSetVolume(player, volume) : -1; }
+int libvlc_media_player_play(libvlc_media_player_t *player) { return g_vlcApi.playerPlay ? g_vlcApi.playerPlay(player) : -1; }
+int64_t libvlc_media_player_get_time(libvlc_media_player_t *player) { return g_vlcApi.playerGetTime ? g_vlcApi.playerGetTime(player) : -1; }
+int libvlc_video_get_size(libvlc_media_player_t *player, unsigned int number, unsigned int *width, unsigned int *height) { return g_vlcApi.videoGetSize ? g_vlcApi.videoGetSize(player, number, width, height) : -1; }
+void libvlc_media_player_set_pause(libvlc_media_player_t *player, int paused) { if (g_vlcApi.playerSetPause) g_vlcApi.playerSetPause(player, paused); }
 
 const QString SVG_PLUS = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'/></svg>");
 const QString SVG_PLAY = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M8 5v14l11-7z'/></svg>");
@@ -943,10 +1039,10 @@ protected:
 private:
     void initializeVlc() {
         const QString appDir = appDirectory();
-        const QString vlcDir = QDir(appDir).filePath(QStringLiteral("vlc"));
-        const std::wstring vlcWide = QDir::toNativeSeparators(vlcDir).toStdWString();
-        SetDllDirectoryW(vlcWide.c_str());
-        const QString pluginPath = QDir(vlcDir).filePath(QStringLiteral("plugins"));
+        if (!g_vlcApi.load(appDir)) return;
+        const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
+        SetDllDirectoryW(appWide.c_str());
+        const QString pluginPath = QDir(appDir).filePath(QStringLiteral("vlc/plugins"));
         _wputenv_s(L"VLC_PLUGIN_PATH", QDir::toNativeSeparators(pluginPath).toStdWString().c_str());
         const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
         vlc_ = libvlc_new(3, args);
