@@ -13,7 +13,7 @@ Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Tw
 
 ## Windows package
 
-The GitHub Actions workflow builds a portable x64 package containing the application, Qt runtime, VLC runtime and portable Streamlink. Download the `Streamlink-Multistream-Windows` artifact from the latest successful **Build Windows** workflow run.
+The GitHub Actions workflow builds a portable x64 package containing the application, Qt runtime, VLC runtime and a reduced portable Streamlink runtime. Download the `Streamlink-Multistream-Windows` artifact from the latest successful **Build Windows** workflow run.
 
 Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to the executable. Twitch and Kick URLs can be added from the plus button.
 
@@ -30,7 +30,7 @@ cmake -S C++ -B build -A x64
 cmake --build build --config Release
 ```
 
-The runtime package must also contain the VLC DLLs and plugins, plus a Streamlink Windows portable distribution under `tools/streamlink`. VLC is loaded dynamically, so no VLC SDK or import library is required to build the application.
+The runtime package must also contain the VLC DLLs and plugins, plus Streamlink under `tools/streamlink`. The standalone FFmpeg executable from the Streamlink portable distribution is omitted: this app uses `--stream-url` and sends the resolved URL directly to VLC, avoiding FFmpeg muxing for ordinary Twitch/Kick HLS playback. Streamlink documents FFmpeg as optional and required when separate audio/video streams must be muxed. VLC is loaded dynamically, so no VLC SDK or import library is required to build the application.
 
 ## Python snapshot
 
