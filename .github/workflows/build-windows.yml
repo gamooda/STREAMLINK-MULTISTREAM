@@ -142,6 +142,8 @@ jobs:
           $startupText = Get-Content $startupLog -Raw
           if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
           Write-Host $startupText
+          $webEngineSmoke = Start-Process -FilePath $exe -ArgumentList '--webengine-smoke-test' -Wait -PassThru
+          if ($webEngineSmoke.ExitCode -ne 0) { throw "Qt WebEngine smoke test failed: $($webEngineSmoke.ExitCode)" }
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
           "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
