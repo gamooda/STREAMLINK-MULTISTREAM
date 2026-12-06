@@ -103,7 +103,7 @@ jobs:
           VLC and Streamlink runtimes are included in this folder.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
-          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_QPA_PLATFORM = 'windows'
           & $exe --smoke-test
           if ($LASTEXITCODE -ne 0) { throw "Smoke test failed: $LASTEXITCODE" }
           $startupLog = Join-Path $stage 'streamlink-multistream.log'
