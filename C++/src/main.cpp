@@ -54,8 +54,6 @@
 #include <QWindow>
 #include <QScreen>
 #include <QPixmap>
-#include <wrl.h>
-#include <WebView2.h>
 #include <QThread>
 #include <QCryptographicHash>
 #include <QSaveFile>
@@ -1166,6 +1164,7 @@ public:
     ~WebView2Host() override {
         if (controller_) controller_->Close();
         webView_.Reset();
+        controller3_.Reset();
         controller_.Reset();
         environment_.Reset();
         if (loader_) FreeLibrary(loader_);
@@ -1177,8 +1176,8 @@ public:
         initializing_ = true;
         const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (SUCCEEDED(comResult)) comInitialized_ = true;
-        else if (comResult != RPC_E_CHANGED_MODE) {
-            error_ = QStringLiteral("Не удалось инициализировать COM: 0x%1").arg(static_cast<quint32>(comResult), 8, 16, QLatin1Char('0'));
+        else {
+            error_ = QStringLiteral("Не удалось инициализировать COM STA: 0x%1").arg(static_cast<quint32>(comResult), 8, 16, QLatin1Char('0'));
             initializing_ = false;
             return false;
         }
@@ -1222,8 +1221,11 @@ public:
                                     self->error_ = QStringLiteral("WebView2 Core не создан.");
                                     return S_OK;
                                 }
-                                COREWEBVIEW2_COLOR background{255, 14, 14, 16};
-                                self->controller_->put_DefaultBackgroundColor(background);
+                                self->controller_.As(&self->controller3_);
+                                if (self->controller3_) {
+                                    COREWEBVIEW2_COLOR background{255, 14, 14, 16};
+                                    self->controller3_->put_DefaultBackgroundColor(background);
+                                }
                                 self->initialized_ = true;
                                 self->updateBounds();
                                 self->controller_->put_IsVisible(self->isVisible() ? TRUE : FALSE);
@@ -1294,6 +1296,7 @@ private:
     HMODULE loader_ = nullptr;
     Microsoft::WRL::ComPtr<ICoreWebView2Environment> environment_;
     Microsoft::WRL::ComPtr<ICoreWebView2Controller> controller_;
+    Microsoft::WRL::ComPtr<ICoreWebView2Controller3> controller3_;
     Microsoft::WRL::ComPtr<ICoreWebView2> webView_;
     QUrl pendingUrl_;
     QString error_;
