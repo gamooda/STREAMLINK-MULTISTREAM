@@ -10,9 +10,13 @@ permissions:
   actions: read
   contents: write
 
+concurrency:
+  group: streamlink-multistream-latest-release
+  cancel-in-progress: false
+
 jobs:
   publish:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '617440429e64832151815ad58e76a60c88e9bc44'
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Download Windows package artifact
@@ -34,26 +38,53 @@ jobs:
           fi
           echo "file=$file" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release
+      - name: Publish or update latest Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PACKAGE_FILE: ${{ steps.package.outputs.file }}
           TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
         run: |
-          cat > release-notes.md <<'EOF'
-          ## Changes
+          set -euo pipefail
 
-          - Fixed the Add channel modal so it stays above the interface and VLC video.
-          - Added a blurred, darkened background behind the modal.
-          - Fixed cancel, close and add button interaction.
-          - Fixed fullscreen exit to restore the previous window size and position within the Windows work area.
+          CURRENT_SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$CURRENT_SHA" != "$TARGET_SHA" ]; then
+            echo "Skipping stale build $TARGET_SHA; main is now $CURRENT_SHA."
+            exit 0
+          fi
+
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f "sha=$TARGET_SHA" -F force=true >/dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/latest" -f "sha=$TARGET_SHA" >/dev/null
+          fi
+
+          cat > release-notes.md <<EOF
+          ## Latest Windows build
+
+          Automatically published from the successful `main` build.
+
+          - Commit: `$TARGET_SHA`
+          - Package: `Streamlink-Multistream-Windows.zip`
 
           ## Installation
 
-          Download and extract `Streamlink-Multistream-Windows.zip`, then run `StreamlinkMultistream.exe`. No separate Qt, VLC or Streamlink installation is required.
+          Download and extract the ZIP, then run `StreamlinkMultistream.exe`. The package includes the Qt, VLC and Streamlink runtime files required by the application.
           EOF
-          gh release create v0.1.0 "$PACKAGE_FILE" \
-            --repo "${{ github.repository }}" \
-            --title "Streamlink Multistream v0.1.0" \
-            --target "$TARGET_SHA" \
-            --notes-file release-notes.md
+
+          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit latest \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Streamlink Multistream — Latest Build" \
+              --notes-file release-notes.md
+            gh release upload latest "$PACKAGE_FILE" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create latest "$PACKAGE_FILE" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Streamlink Multistream — Latest Build" \
+              --target "$TARGET_SHA" \
+              --notes-file release-notes.md
+          fi
