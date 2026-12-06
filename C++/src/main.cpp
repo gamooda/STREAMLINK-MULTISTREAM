@@ -68,10 +68,27 @@ struct libvlc_instance_t;
 struct libvlc_media_player_t;
 struct libvlc_media_t;
 
+QString win32ErrorText(DWORD code) {
+    wchar_t *buffer = nullptr;
+    const DWORD length = FormatMessageW(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr,
+        code,
+        0,
+        reinterpret_cast<LPWSTR>(&buffer),
+        0,
+        nullptr
+    );
+    const QString detail = length ? QString::fromWCharArray(buffer, static_cast<int>(length)).trimmed() : QString();
+    if (buffer) LocalFree(buffer);
+    return QStringLiteral("Win32 error %1%2").arg(code).arg(detail.isEmpty() ? QString() : QStringLiteral(": ") + detail);
+}
+
 class LibVlcApi {
 public:
     using NewFn = libvlc_instance_t *(__cdecl *)(int, const char *const *);
     using InstanceReleaseFn = void (__cdecl *)(libvlc_instance_t *);
+    using ErrorMessageFn = const char *(__cdecl *)();
     using PlayerNewFn = libvlc_media_player_t *(__cdecl *)(libvlc_instance_t *);
     using PlayerReleaseFn = void (__cdecl *)(libvlc_media_player_t *);
     using PlayerSetHwndFn = void (__cdecl *)(libvlc_media_player_t *, void *);
@@ -87,11 +104,32 @@ public:
 
     bool load(const QString &appDir) {
         if (module_) return ready_;
+        error_.clear();
+        const QString corePath = QDir(appDir).filePath(QStringLiteral("libvlccore.dll"));
         const QString path = QDir(appDir).filePath(QStringLiteral("libvlc.dll"));
+        if (!QFileInfo::exists(corePath)) {
+            error_ = QStringLiteral("Не найден файл: %1").arg(corePath);
+            return false;
+        }
+        if (!QFileInfo::exists(path)) {
+            error_ = QStringLiteral("Не найден файл: %1").arg(path);
+            return false;
+        }
+        const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
+        SetDllDirectoryW(appWide.c_str());
+        coreModule_ = LoadLibraryExW(QDir::toNativeSeparators(corePath).toStdWString().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!coreModule_) {
+            error_ = QStringLiteral("Не удалось загрузить libvlccore.dll: %1").arg(win32ErrorText(GetLastError()));
+            return false;
+        }
         module_ = LoadLibraryExW(QDir::toNativeSeparators(path).toStdWString().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (!module_) return false;
+        if (!module_) {
+            error_ = QStringLiteral("Не удалось загрузить libvlc.dll: %1").arg(win32ErrorText(GetLastError()));
+            return false;
+        }
         newInstance = resolve<NewFn>("libvlc_new");
         instanceRelease = resolve<InstanceReleaseFn>("libvlc_release");
+        errorMessage = resolve<ErrorMessageFn>("libvlc_errmsg");
         playerNew = resolve<PlayerNewFn>("libvlc_media_player_new");
         playerRelease = resolve<PlayerReleaseFn>("libvlc_media_player_release");
         playerStop = resolve<PlayerReleaseFn>("libvlc_media_player_stop");
@@ -106,16 +144,33 @@ public:
         playerGetTime = resolve<PlayerGetTimeFn>("libvlc_media_player_get_time");
         videoGetSize = resolve<VideoGetSizeFn>("libvlc_video_get_size");
         playerSetPause = resolve<PlayerSetPauseFn>("libvlc_media_player_set_pause");
-        ready_ = newInstance && instanceRelease && playerNew && playerRelease && playerStop && playerSetHwnd && videoSetMouseInput && videoSetKeyInput && mediaNewLocation && playerSetMedia && mediaRelease && audioSetVolume && playerPlay && playerGetTime && videoGetSize && playerSetPause;
-        if (!ready_) {
-            FreeLibrary(module_);
-            module_ = nullptr;
-        }
+        QStringList missing;
+        if (!newInstance) missing.append(QStringLiteral("libvlc_new"));
+        if (!instanceRelease) missing.append(QStringLiteral("libvlc_release"));
+        if (!playerNew) missing.append(QStringLiteral("libvlc_media_player_new"));
+        if (!playerRelease) missing.append(QStringLiteral("libvlc_media_player_release"));
+        if (!playerStop) missing.append(QStringLiteral("libvlc_media_player_stop"));
+        if (!playerSetHwnd) missing.append(QStringLiteral("libvlc_media_player_set_hwnd"));
+        if (!videoSetMouseInput) missing.append(QStringLiteral("libvlc_video_set_mouse_input"));
+        if (!videoSetKeyInput) missing.append(QStringLiteral("libvlc_video_set_key_input"));
+        if (!mediaNewLocation) missing.append(QStringLiteral("libvlc_media_new_location"));
+        if (!playerSetMedia) missing.append(QStringLiteral("libvlc_media_player_set_media"));
+        if (!mediaRelease) missing.append(QStringLiteral("libvlc_media_release"));
+        if (!audioSetVolume) missing.append(QStringLiteral("libvlc_audio_set_volume"));
+        if (!playerPlay) missing.append(QStringLiteral("libvlc_media_player_play"));
+        if (!playerGetTime) missing.append(QStringLiteral("libvlc_media_player_get_time"));
+        if (!videoGetSize) missing.append(QStringLiteral("libvlc_video_get_size"));
+        if (!playerSetPause) missing.append(QStringLiteral("libvlc_media_player_set_pause"));
+        ready_ = missing.isEmpty();
+        if (!ready_) error_ = QStringLiteral("В libvlc.dll отсутствуют функции: %1").arg(missing.join(QStringLiteral(", ")));
         return ready_;
     }
 
+    QString error() const { return error_; }
+
     NewFn newInstance = nullptr;
     InstanceReleaseFn instanceRelease = nullptr;
+    ErrorMessageFn errorMessage = nullptr;
     PlayerNewFn playerNew = nullptr;
     PlayerReleaseFn playerRelease = nullptr;
     PlayerReleaseFn playerStop = nullptr;
@@ -137,10 +192,11 @@ private:
         return reinterpret_cast<T>(GetProcAddress(module_, name));
     }
 
+    HMODULE coreModule_ = nullptr;
     HMODULE module_ = nullptr;
     bool ready_ = false;
+    QString error_;
 };
-
 LibVlcApi g_vlcApi;
 
 libvlc_instance_t *libvlc_new(int argc, const char *const *argv) { return g_vlcApi.newInstance ? g_vlcApi.newInstance(argc, argv) : nullptr; }
@@ -935,6 +991,7 @@ public:
     }
 
     bool isReady() const { return vlc_ != nullptr && player_ != nullptr; }
+    QString startupError() const { return startupError_; }
 
     ~MainWindow() override {
         stopPlayer();
@@ -1038,16 +1095,54 @@ protected:
     }
 
 private:
+    void writeVlcLog(const QString &message) {
+        QFile log(QDir(appDirectory()).filePath(QStringLiteral("streamlink-multistream.log")));
+        if (log.open(QIODevice::WriteOnly | QIODevice::Append)) log.write((message + QLatin1Char('\n')).toUtf8());
+    }
+
     void initializeVlc() {
         const QString appDir = appDirectory();
-        if (!g_vlcApi.load(appDir)) return;
         const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
         SetDllDirectoryW(appWide.c_str());
-        const QString pluginPath = QDir(appDir).filePath(QStringLiteral("vlc/plugins"));
-        _wputenv_s(L"VLC_PLUGIN_PATH", QDir::toNativeSeparators(pluginPath).toStdWString().c_str());
-        const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
-        vlc_ = libvlc_new(3, args);
-        if (vlc_) player_ = libvlc_media_player_new(vlc_);
+        QString pluginPath = QDir(appDir).filePath(QStringLiteral("vlc/plugins"));
+        if (!QDir(pluginPath).exists()) {
+            const QString fallback = QDir(appDir).filePath(QStringLiteral("plugins"));
+            if (QDir(fallback).exists()) pluginPath = fallback;
+        }
+        if (!QDir(pluginPath).exists()) {
+            startupError_ = QStringLiteral("Не найдена папка плагинов VLC. Ожидался путь: %1").arg(pluginPath);
+            writeVlcLog(startupError_);
+            return;
+        }
+        const std::wstring pluginWide = QDir::toNativeSeparators(pluginPath).toStdWString();
+        SetEnvironmentVariableW(L"VLC_PLUGIN_PATH", pluginWide.c_str());
+        _wputenv_s(L"VLC_PLUGIN_PATH", pluginWide.c_str());
+        writeVlcLog(QStringLiteral("App directory: %1").arg(appDir));
+        writeVlcLog(QStringLiteral("VLC plugin directory: %1").arg(pluginPath));
+        if (!g_vlcApi.load(appDir)) {
+            startupError_ = g_vlcApi.error();
+            writeVlcLog(startupError_);
+            return;
+        }
+        const QByteArray pluginPathArg = QStringLiteral("--plugin-path=%1").arg(QDir::toNativeSeparators(pluginPath)).toUtf8();
+        const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000", pluginPathArg.constData(), "--no-plugins-cache"};
+        vlc_ = libvlc_new(5, args);
+        if (!vlc_) {
+            const char *details = g_vlcApi.errorMessage ? g_vlcApi.errorMessage() : nullptr;
+            startupError_ = QStringLiteral("libvlc_new не смог создать VLC instance.%1")
+                .arg(details && *details ? QStringLiteral("\n") + QString::fromUtf8(details) : QString());
+            writeVlcLog(startupError_);
+            return;
+        }
+        player_ = libvlc_media_player_new(vlc_);
+        if (!player_) {
+            startupError_ = QStringLiteral("libvlc_media_player_new вернул пустой указатель.");
+            writeVlcLog(startupError_);
+            libvlc_release(vlc_);
+            vlc_ = nullptr;
+            return;
+        }
+        writeVlcLog(QStringLiteral("VLC initialized successfully."));
     }
 
     void buildUi() {
@@ -1887,6 +1982,7 @@ private:
     QNetworkAccessManager *network_ = nullptr;
     libvlc_instance_t *vlc_ = nullptr;
     libvlc_media_player_t *player_ = nullptr;
+    QString startupError_;
     QProcess *resolver_ = nullptr;
     QTimer *resolverTimer_ = nullptr;
     QString currentUrl_;
@@ -1950,7 +2046,8 @@ int main(int argc, char *argv[]) {
     streamlinkapp::MainWindow window;
     if (!window.isReady()) {
         if (app.arguments().contains(QStringLiteral("--smoke-test"))) return 2;
-        QMessageBox::critical(nullptr, QStringLiteral("VLC не найден"), QStringLiteral("Не удалось загрузить libVLC. Проверьте папку vlc рядом с приложением."));
+        const QString details = window.startupError().isEmpty() ? QStringLiteral("Причина не определена.") : window.startupError();
+        QMessageBox::critical(nullptr, QStringLiteral("Ошибка запуска VLC"), details + QStringLiteral("\n\nПодробный лог: streamlink-multistream.log рядом с приложением."));
         return 2;
     }
     if (app.arguments().contains(QStringLiteral("--smoke-test"))) { window.close(); return 0; }
