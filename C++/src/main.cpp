@@ -672,7 +672,7 @@ private:
 class TitleBar : public QWidget {
     Q_OBJECT
 public:
-    explicit TitleBar(QMainWindow *window) : QWidget(window), window_(window) {
+    explicit TitleBar(QWidget *parent, QMainWindow *window) : QWidget(parent), window_(window) {
         setObjectName(QStringLiteral("titleBar"));
         setFixedHeight(34);
         auto *layout = new QHBoxLayout(this);
@@ -1771,7 +1771,7 @@ private:
         auto *contentLayout = new QVBoxLayout(contentRoot_);
         contentLayout->setContentsMargins(0, 0, 0, 0);
         contentLayout->setSpacing(0);
-        titleBar_ = new TitleBar(contentRoot_);
+        titleBar_ = new TitleBar(contentRoot_, this);
         contentLayout->addWidget(titleBar_);
         auto *body = new QWidget(contentRoot_);
         auto *bodyLayout = new QHBoxLayout(body);
