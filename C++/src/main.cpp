@@ -79,6 +79,8 @@ namespace streamlinkapp {
 struct libvlc_instance_t;
 struct libvlc_media_player_t;
 struct libvlc_media_t;
+struct libvlc_event_manager_t;
+struct libvlc_event_t { int type; void *p_obj; };
 
 QString win32ErrorText(DWORD code) {
     wchar_t *buffer = nullptr;
@@ -113,6 +115,10 @@ public:
     using PlayerGetTimeFn = int64_t (__cdecl *)(libvlc_media_player_t *);
     using VideoGetSizeFn = int (__cdecl *)(libvlc_media_player_t *, unsigned int, unsigned int *, unsigned int *);
     using PlayerSetPauseFn = void (__cdecl *)(libvlc_media_player_t *, int);
+    using PlayerEventManagerFn = libvlc_event_manager_t *(__cdecl *)(libvlc_media_player_t *);
+    using EventCallback = void (__cdecl *)(const libvlc_event_t *, void *);
+    using EventAttachFn = int (__cdecl *)(libvlc_event_manager_t *, int, EventCallback, void *);
+    using EventDetachFn = void (__cdecl *)(libvlc_event_manager_t *, int, EventCallback, void *);
 
     bool load(const QString &appDir) {
         if (module_) return ready_;
@@ -156,6 +162,9 @@ public:
         playerGetTime = resolve<PlayerGetTimeFn>("libvlc_media_player_get_time");
         videoGetSize = resolve<VideoGetSizeFn>("libvlc_video_get_size");
         playerSetPause = resolve<PlayerSetPauseFn>("libvlc_media_player_set_pause");
+        playerEventManager = resolve<PlayerEventManagerFn>("libvlc_media_player_event_manager");
+        eventAttach = resolve<EventAttachFn>("libvlc_event_attach");
+        eventDetach = resolve<EventDetachFn>("libvlc_event_detach");
         QStringList missing;
         if (!newInstance) missing.append(QStringLiteral("libvlc_new"));
         if (!instanceRelease) missing.append(QStringLiteral("libvlc_release"));
@@ -173,6 +182,9 @@ public:
         if (!playerGetTime) missing.append(QStringLiteral("libvlc_media_player_get_time"));
         if (!videoGetSize) missing.append(QStringLiteral("libvlc_video_get_size"));
         if (!playerSetPause) missing.append(QStringLiteral("libvlc_media_player_set_pause"));
+        if (!playerEventManager) missing.append(QStringLiteral("libvlc_media_player_event_manager"));
+        if (!eventAttach) missing.append(QStringLiteral("libvlc_event_attach"));
+        if (!eventDetach) missing.append(QStringLiteral("libvlc_event_detach"));
         ready_ = missing.isEmpty();
         if (!ready_) error_ = QStringLiteral("В libvlc.dll отсутствуют функции: %1").arg(missing.join(QStringLiteral(", ")));
         return ready_;
@@ -197,6 +209,9 @@ public:
     PlayerGetTimeFn playerGetTime = nullptr;
     VideoGetSizeFn videoGetSize = nullptr;
     PlayerSetPauseFn playerSetPause = nullptr;
+    PlayerEventManagerFn playerEventManager = nullptr;
+    EventAttachFn eventAttach = nullptr;
+    EventDetachFn eventDetach = nullptr;
 
 private:
     template<typename T>
@@ -1045,6 +1060,18 @@ public:
         libvlc_video_set_key_input(player_, 0);
         libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(windowHandle));
         libvlc_audio_set_volume(player_, volume);
+        eventManager_ = g_vlcApi.playerEventManager(player_);
+        if (!eventManager_) {
+            emit diagnostic(QStringLiteral("VLC event manager unavailable."));
+        } else {
+            playingEventAttached_ = g_vlcApi.eventAttach(eventManager_, EventPlayerPlaying, &VlcWorker::handleEvent, this) == 0;
+            errorEventAttached_ = g_vlcApi.eventAttach(eventManager_, EventPlayerEncounteredError, &VlcWorker::handleEvent, this) == 0;
+            if (!playingEventAttached_ || !errorEventAttached_) {
+                emit diagnostic(QStringLiteral("VLC event subscription failed: playing=%1, encountered-error=%2.")
+                    .arg(playingEventAttached_ ? 1 : 0)
+                    .arg(errorEventAttached_ ? 1 : 0));
+            }
+        }
         pollTimer_ = new QTimer(this);
         pollTimer_->setInterval(200);
         connect(pollTimer_, &QTimer::timeout, this, [this] { pollPlayback(); });
@@ -1054,19 +1081,22 @@ public:
     void stopForRequest(int session) {
         if (shuttingDown_ || !isCurrent(session)) return;
         if (pollTimer_) pollTimer_->stop();
-        activeSession_ = session;
+        activeSession_.store(0, std::memory_order_release);
         if (player_) libvlc_media_player_stop(player_);
         if (!isCurrent(session)) return;
         emit playerStopped(session);
     }
 
     void openStream(const QString &url, int session, int volume) {
-        if (shuttingDown_ || !isCurrent(session) || !player_ || !instance_) return;
-        if (pollTimer_) pollTimer_->stop();
-        if (activeSession_ != session) {
-            libvlc_media_player_stop(player_);
-            if (!isCurrent(session)) return;
+        if (shuttingDown_ || !isCurrent(session)) return;
+        if (!player_ || !instance_) {
+            emit streamFailed(session, QStringLiteral("VLC-плеер не готов"));
+            return;
         }
+        if (pollTimer_) pollTimer_->stop();
+        activeSession_.store(0, std::memory_order_release);
+        libvlc_media_player_stop(player_);
+        if (!isCurrent(session)) return;
         const QByteArray encodedUrl = url.toUtf8();
         libvlc_media_t *media = libvlc_media_new_location(instance_, encodedUrl.constData());
         if (!media) {
@@ -1080,20 +1110,22 @@ public:
             return;
         }
         libvlc_audio_set_volume(player_, volume);
+        activeSession_.store(session, std::memory_order_release);
         if (libvlc_media_player_play(player_) != 0) {
+            activeSession_.store(0, std::memory_order_release);
             if (isCurrent(session)) emit streamFailed(session, QStringLiteral("VLC не смог запустить поток"));
             return;
         }
         if (!isCurrent(session)) {
+            activeSession_.store(0, std::memory_order_release);
             libvlc_media_player_stop(player_);
             return;
         }
-        activeSession_ = session;
         if (pollTimer_) pollTimer_->start();
     }
 
     void setPaused(int session, bool paused) {
-        if (shuttingDown_ || !isCurrent(session) || activeSession_ != session || !player_) return;
+        if (shuttingDown_ || !isCurrent(session) || activeSession_.load(std::memory_order_acquire) != session || !player_) return;
         libvlc_media_player_set_pause(player_, paused ? 1 : 0);
     }
 
@@ -1106,6 +1138,14 @@ public:
         if (shuttingDown_) return;
         shuttingDown_ = true;
         if (pollTimer_) pollTimer_->stop();
+        activeSession_.store(0, std::memory_order_release);
+        if (eventManager_) {
+            if (playingEventAttached_) g_vlcApi.eventDetach(eventManager_, EventPlayerPlaying, &VlcWorker::handleEvent, this);
+            if (errorEventAttached_) g_vlcApi.eventDetach(eventManager_, EventPlayerEncounteredError, &VlcWorker::handleEvent, this);
+            playingEventAttached_ = false;
+            errorEventAttached_ = false;
+            eventManager_ = nullptr;
+        }
         if (player_) {
             libvlc_media_player_stop(player_);
             libvlc_media_player_set_hwnd(player_, nullptr);
@@ -1124,31 +1164,59 @@ signals:
     void initialized(bool success, const QString &error);
     void playerStopped(int session);
     void streamFailed(int session, const QString &message);
+    void playbackStarted(int session);
     void playbackProgress(int session, bool hasTime, bool hasSize);
+    void diagnostic(const QString &message);
     void shutdownComplete();
 
 private:
+    static constexpr int EventPlayerPlaying = 0x104;
+    static constexpr int EventPlayerEncounteredError = 0x10A;
+
+    static void __cdecl handleEvent(const libvlc_event_t *event, void *userData) {
+        auto *worker = static_cast<VlcWorker *>(userData);
+        if (!worker || !event) return;
+        const int session = worker->activeSession_.load(std::memory_order_acquire);
+        if (session <= 0 || !worker->isCurrent(session)) return;
+        if (event->type == EventPlayerPlaying) {
+            emit worker->playbackStarted(session);
+            return;
+        }
+        if (event->type == EventPlayerEncounteredError) {
+            const char *details = g_vlcApi.errorMessage ? g_vlcApi.errorMessage() : nullptr;
+            const QString reason = details && *details
+                ? QString::fromUtf8(details).trimmed()
+                : QStringLiteral("VLC сообщает об ошибке воспроизведения");
+            emit worker->diagnostic(QStringLiteral("VLC event MediaPlayerEncounteredError, session %1: %2").arg(session).arg(reason));
+            emit worker->streamFailed(session, reason);
+        }
+    }
+
     bool isCurrent(int session) const {
         return sessionToken_ && sessionToken_->load(std::memory_order_acquire) == session;
     }
 
     void pollPlayback() {
-        if (shuttingDown_ || !player_ || activeSession_ <= 0 || !isCurrent(activeSession_)) {
-            if (pollTimer_ && activeSession_ > 0) pollTimer_->stop();
+        const int session = activeSession_.load(std::memory_order_acquire);
+        if (shuttingDown_ || !player_ || session <= 0 || !isCurrent(session)) {
+            if (pollTimer_ && session > 0) pollTimer_->stop();
             return;
         }
         const bool hasTime = libvlc_media_player_get_time(player_) > 0;
         unsigned int width = 0;
         unsigned int height = 0;
         const bool hasSize = libvlc_video_get_size(player_, 0, &width, &height) == 0 && width > 0 && height > 0;
-        emit playbackProgress(activeSession_, hasTime, hasSize);
+        emit playbackProgress(session, hasTime, hasSize);
     }
 
     libvlc_instance_t *instance_ = nullptr;
     libvlc_media_player_t *player_ = nullptr;
+    libvlc_event_manager_t *eventManager_ = nullptr;
     std::shared_ptr<std::atomic<int>> sessionToken_;
     QTimer *pollTimer_ = nullptr;
-    int activeSession_ = 0;
+    std::atomic<int> activeSession_{0};
+    bool playingEventAttached_ = false;
+    bool errorEventAttached_ = false;
     bool shuttingDown_ = false;
 };
 
@@ -1460,6 +1528,11 @@ protected:
         if (statusTimer_) statusTimer_->stop();
         hideBadge();
         killCurrentResolver();
+        if (playbackTimer_) {
+            playbackTimer_->stop();
+            playbackTimer_->deleteLater();
+            playbackTimer_ = nullptr;
+        }
         if (barAnimation_) barAnimation_->stop();
         if (sidebarAnimation_) sidebarAnimation_->stop();
         if (modal_) { modal_->hide(); modal_->clearBackdrop(); modal_->close(); }
@@ -1501,7 +1574,8 @@ private:
 
     void writeVlcLog(const QString &message) {
         QFile log(QDir(appDirectory()).filePath(QStringLiteral("streamlink-multistream.log")));
-        if (log.open(QIODevice::WriteOnly | QIODevice::Append)) log.write((message + QLatin1Char('\n')).toUtf8());
+        const QString line = QStringLiteral("[%1] %2").arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), message);
+        if (log.open(QIODevice::WriteOnly | QIODevice::Append)) log.write((line + QLatin1Char('\n')).toUtf8());
     }
 
     void initializeVlc() {
@@ -1566,6 +1640,12 @@ private:
         connect(vlcWorker_, &VlcWorker::streamFailed, this, [this](int session, const QString &message) {
             onStreamError(message, session);
         }, Qt::QueuedConnection);
+        connect(vlcWorker_, &VlcWorker::diagnostic, this, [this](const QString &message) {
+            writeVlcLog(message);
+        }, Qt::QueuedConnection);
+        connect(vlcWorker_, &VlcWorker::playbackStarted, this, [this](int session) {
+            if (session == sessionId_) markPlaybackStarted();
+        }, Qt::QueuedConnection);
         connect(vlcWorker_, &VlcWorker::playbackProgress, this, [this](int session, bool hasTime, bool hasSize) {
             if (session != sessionId_ || !loading_ || playbackStarted_) return;
             if ((currentQuality_ == QStringLiteral("audio_only") && hasTime) ||
@@ -1589,7 +1669,11 @@ private:
     }
 
     void requestPlayerOpen(const QString &url, int session) {
-        if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+        if (session != sessionId_ || closing_) return;
+        if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) {
+            onStreamError(QStringLiteral("VLC-плеер не готов"), session);
+            return;
+        }
         QPointer<VlcWorker> worker(vlcWorker_);
         const int volume = volumeSlider_->value();
         QMetaObject::invokeMethod(vlcWorker_, [worker, url, session, volume] {
@@ -2304,6 +2388,11 @@ private:
         paused_ = false;
         hideBadge();
         killCurrentResolver();
+        if (playbackTimer_) {
+            playbackTimer_->stop();
+            playbackTimer_->deleteLater();
+            playbackTimer_ = nullptr;
+        }
         requestMetadata(url);
         for (auto it = channelCards_.begin(); it != channelCards_.end(); ++it) it.value()->setActive(it.key() == url);
         updateInfoBar();
@@ -2327,14 +2416,19 @@ private:
         resolver_->setProgram(executable);
         resolver_->setArguments({QStringLiteral("--stream-url"), url, streamlinkQuality(currentQuality_)});
         resolver_->setProcessChannelMode(QProcess::SeparateChannels);
+        writeVlcLog(QStringLiteral("Streamlink starting: %1 | channel=%2 | quality=%3")
+            .arg(executable, url, currentQuality_));
         resolverTimer_ = new QTimer(this);
         resolverTimer_->setSingleShot(true);
         connect(resolverTimer_, &QTimer::timeout, this, [this, session, processGuard] {
             if (session != sessionId_ || closing_ || !processGuard || resolver_ != processGuard) return;
+            const QString partialError = QString::fromUtf8(processGuard->readAllStandardError()).trimmed();
+            writeVlcLog(QStringLiteral("Streamlink resolution timed out after 30 seconds."));
+            if (!partialError.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stderr before timeout:\\n%1").arg(partialError));
             killCurrentResolver();
-            onStreamError(QStringLiteral("Таймаут streamlink (30с)"), session);
+            onStreamError(QStringLiteral("Таймаут Streamlink (30с)"), session);
         });
-        connect(resolver_, &QProcess::finished, this, [this, session, processGuard](int exitCode, QProcess::ExitStatus) {
+        connect(resolver_, &QProcess::finished, this, [this, session, processGuard](int exitCode, QProcess::ExitStatus exitStatus) {
             if (!processGuard) return;
             if (session != sessionId_ || closing_ || resolver_ != processGuard) {
                 processGuard->deleteLater();
@@ -2348,12 +2442,18 @@ private:
             const QString out = QString::fromUtf8(processGuard->readAllStandardOutput()).trimmed();
             const QString error = QString::fromUtf8(processGuard->readAllStandardError()).trimmed();
             const QString streamUrl = out.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
+            const QString exitStatusText = exitStatus == QProcess::NormalExit ? QStringLiteral("normal") : QStringLiteral("crashed");
+            writeVlcLog(QStringLiteral("Streamlink exited: code=%1, status=%2").arg(exitCode).arg(exitStatusText));
+            if (!error.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stderr:\\n%1").arg(error));
+            if (out.isEmpty()) writeVlcLog(QStringLiteral("Streamlink stdout is empty."));
             resolver_ = nullptr;
             processGuard->deleteLater();
-            if (exitCode != 0) {
+            if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
                 QString message = error.isEmpty() ? out : error;
-                if (message.isEmpty()) message = QStringLiteral("Streamlink error");
-                message = message.section('\n', 0, 0).trimmed();
+                message = message.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
+                if (message.isEmpty()) message = exitStatus == QProcess::CrashExit
+                    ? QStringLiteral("Streamlink аварийно завершился")
+                    : QStringLiteral("Streamlink завершился с кодом %1").arg(exitCode);
                 onStreamError(message, session);
                 return;
             }
@@ -2366,8 +2466,10 @@ private:
         connect(resolver_, &QProcess::errorOccurred, this, [this, session, processGuard](QProcess::ProcessError error) {
             if (session != sessionId_ || closing_ || !processGuard || resolver_ != processGuard) return;
             if (error == QProcess::FailedToStart) {
+                const QString details = processGuard->errorString();
+                writeVlcLog(QStringLiteral("Streamlink failed to start: %1").arg(details));
                 killCurrentResolver();
-                onStreamError(QStringLiteral("Не удалось запустить Streamlink"), session);
+                onStreamError(QStringLiteral("Не удалось запустить Streamlink: %1").arg(details), session);
             }
         });
         resolverTimer_->start(30000);
@@ -2394,11 +2496,29 @@ private:
 
     void onStreamResolved(const QString &streamUrl, int session) {
         if (session != sessionId_ || closing_) return;
+        writeVlcLog(QStringLiteral("Streamlink resolved the stream; handing URL to VLC."));
+        if (playbackTimer_) {
+            playbackTimer_->stop();
+            playbackTimer_->deleteLater();
+            playbackTimer_ = nullptr;
+        }
+        playbackTimer_ = new QTimer(this);
+        playbackTimer_->setSingleShot(true);
+        connect(playbackTimer_, &QTimer::timeout, this, [this, session] {
+            onStreamError(QStringLiteral("VLC не начал воспроизведение (таймаут 45с)"), session);
+        });
+        playbackTimer_->start(45000);
         requestPlayerOpen(streamUrl, session);
     }
 
     void onStreamError(const QString &message, int session) {
-        if (session != sessionId_ || closing_) return;
+        if (session != sessionId_ || closing_ || (!loading_ && !playbackStarted_)) return;
+        writeVlcLog(QStringLiteral("Stream/playback failed: %1").arg(message));
+        if (playbackTimer_) {
+            playbackTimer_->stop();
+            playbackTimer_->deleteLater();
+            playbackTimer_ = nullptr;
+        }
         loading_ = false;
         playbackStarted_ = false;
         paused_ = false;
@@ -2418,6 +2538,12 @@ private:
 
     void markPlaybackStarted() {
         if (closing_ || !loading_ || !sessionToken_ || sessionToken_->load(std::memory_order_acquire) != sessionId_) return;
+        if (playbackTimer_) {
+            playbackTimer_->stop();
+            playbackTimer_->deleteLater();
+            playbackTimer_ = nullptr;
+        }
+        writeVlcLog(QStringLiteral("VLC playback started."));
         playbackStarted_ = true;
         loading_ = false;
         setLoading(false);
@@ -2631,6 +2757,7 @@ private:
     QString startupError_;
     QProcess *resolver_ = nullptr;
     QTimer *resolverTimer_ = nullptr;
+    QTimer *playbackTimer_ = nullptr;
     QString currentUrl_;
     QString currentQuality_ = QStringLiteral("best");
     int sessionId_ = 0;
