@@ -181,7 +181,7 @@ jobs:
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
           if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
           $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
-          if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start without bundled FFmpeg: $streamlinkVersion" }
+          if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after package pruning: $streamlinkVersion" }
           Write-Host "Streamlink runtime check: $streamlinkVersion"
           @'
           Streamlink Multistream portable package
