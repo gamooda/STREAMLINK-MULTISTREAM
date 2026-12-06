@@ -106,6 +106,10 @@ jobs:
           $env:QT_QPA_PLATFORM = 'offscreen'
           & $exe --smoke-test
           if ($LASTEXITCODE -ne 0) { throw "Smoke test failed: $LASTEXITCODE" }
+          $startupLog = Join-Path $stage 'streamlink-multistream.log'
+          if (-not (Test-Path $startupLog)) { throw 'VLC smoke-test log was not created' }
+          $startupText = Get-Content $startupLog -Raw
+          if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
           "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
