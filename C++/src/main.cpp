@@ -1124,9 +1124,8 @@ private:
             writeVlcLog(startupError_);
             return;
         }
-        const QByteArray pluginPathArg = QStringLiteral("--plugin-path=%1").arg(QDir::toNativeSeparators(pluginPath)).toUtf8();
-        const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000", pluginPathArg.constData(), "--no-plugins-cache"};
-        vlc_ = libvlc_new(5, args);
+        const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
+        vlc_ = libvlc_new(3, args);
         if (!vlc_) {
             const char *details = g_vlcApi.errorMessage ? g_vlcApi.errorMessage() : nullptr;
             startupError_ = QStringLiteral("libvlc_new не смог создать VLC instance.%1")
