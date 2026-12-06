@@ -95,9 +95,10 @@ public:
             error = QStringLiteral("Не найден mpv.exe: %1").arg(executable);
             return false;
         }
-        pipeName_ = QStringLiteral("\\\\.\\pipe\\StreamlinkMpv_%1_%2")
+        pipeName_ = QStringLiteral("StreamlinkMpv_%1_%2")
             .arg(GetCurrentProcessId())
             .arg(GetTickCount64());
+        const QString pipePath = QStringLiteral("\\\\.\\pipe\\%1").arg(pipeName_);
         const QString windowId = QString::number(static_cast<qulonglong>(hostWindow));
         process_.setProgram(executable);
         process_.setArguments({
@@ -108,7 +109,7 @@ public:
             QStringLiteral("--osc=no"),
             QStringLiteral("--input-default-bindings=no"),
             QStringLiteral("--wid=%1").arg(windowId),
-            QStringLiteral("--input-ipc-server=%1").arg(pipeName_),
+            QStringLiteral("--input-ipc-server=%1").arg(pipePath),
             QStringLiteral("--vo=gpu"),
             QStringLiteral("--hwdec=auto-safe"),
             QStringLiteral("--cache=yes"),
@@ -230,9 +231,10 @@ public:
             log(QStringLiteral("Could not create Win32 host window: %1").arg(GetLastError()));
             return 3;
         }
-        const QString pipe = QStringLiteral("\\\\.\\pipe\\StreamlinkMpvSmoke_%1_%2")
+        const QString pipeName = QStringLiteral("StreamlinkMpvSmoke_%1_%2")
             .arg(GetCurrentProcessId())
             .arg(GetTickCount64());
+        const QString pipePath = QStringLiteral("\\\\.\\pipe\\%1").arg(pipeName);
         QProcess process;
         process.setProgram(executable);
         process.setArguments({
@@ -242,7 +244,7 @@ public:
             QStringLiteral("--terminal=no"),
             QStringLiteral("--osc=no"),
             QStringLiteral("--wid=%1").arg(static_cast<qulonglong>(reinterpret_cast<quintptr>(host))),
-            QStringLiteral("--input-ipc-server=%1").arg(pipe),
+            QStringLiteral("--input-ipc-server=%1").arg(pipePath),
             QStringLiteral("--vo=gpu")
         });
         process.setProcessChannelMode(QProcess::SeparateChannels);
@@ -253,7 +255,7 @@ public:
             return 4;
         }
         QLocalSocket socket;
-        socket.connectToServer(pipe, QIODevice::ReadWrite);
+        socket.connectToServer(pipeName, QIODevice::ReadWrite);
         if (!socket.waitForConnected(6000)) {
             const QString details = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
             log(QStringLiteral("MPV IPC connection failed: %1 %2").arg(socket.errorString(), details));
