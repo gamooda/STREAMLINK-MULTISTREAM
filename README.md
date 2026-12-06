@@ -5,9 +5,12 @@ Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Tw
 ## Features
 
 - Twitch and Kick channel list with saved quality per channel.
-- Channel metadata, live status and circular avatars.
+- Live/offline status refreshes on startup, on channel addition and every 30 seconds.
+- Grayscale offline avatars and green circular live indicators.
+- Channel metadata and circular avatars.
 - Streamlink quality selection and fallback qualities.
 - Embedded VLC playback, pause, volume, mute and fullscreen.
+- Optional Twitch and Kick popout chat in a collapsible right-side panel.
 - Collapsible sidebar, frameless window, animated controls and add-channel modal.
 - `channels.json` is stored beside the executable.
 
@@ -21,7 +24,7 @@ Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to t
 
 - Windows 10/11 x64
 - Visual Studio 2022 C++ toolchain
-- Qt 6.8 Widgets, Network and Svg
+- Qt 6.8 Widgets, Network, Svg, WebEngineWidgets and Declarative
 - VLC 3.x Windows runtime
 - CMake 3.24+
 
