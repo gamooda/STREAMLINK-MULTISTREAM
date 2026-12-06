@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QCoreApplication>
 #include <QMainWindow>
 #include <QWidget>
 #include <QFrame>
@@ -2035,21 +2036,70 @@ private:
     QVariantAnimation *sidebarAnimation_ = nullptr;
 };
 
+int runVlcSmokeTest() {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    QString pluginPath = QDir(appDir).filePath(QStringLiteral("plugins"));
+    if (!QDir(pluginPath).exists()) {
+        pluginPath = QDir(appDir).filePath(QStringLiteral("vlc/plugins"));
+    }
+    const QString logPath = QDir(appDir).filePath(QStringLiteral("streamlink-multistream.log"));
+    auto log = [&logPath](const QString &message) {
+        QFile file(logPath);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Append)) file.write((message + QLatin1Char('\n')).toUtf8());
+    };
+    log(QStringLiteral("Smoke-test app directory: %1").arg(appDir));
+    log(QStringLiteral("Smoke-test VLC plugin directory: %1").arg(pluginPath));
+    if (!QDir(pluginPath).exists()) {
+        log(QStringLiteral("VLC plugin directory does not exist."));
+        return 2;
+    }
+    const std::wstring appWide = QDir::toNativeSeparators(appDir).toStdWString();
+    const std::wstring pluginWide = QDir::toNativeSeparators(pluginPath).toStdWString();
+    SetDllDirectoryW(appWide.c_str());
+    SetEnvironmentVariableW(L"VLC_PLUGIN_PATH", pluginWide.c_str());
+    _wputenv_s(L"VLC_PLUGIN_PATH", pluginWide.c_str());
+    if (!g_vlcApi.load(appDir)) {
+        log(g_vlcApi.error());
+        return 3;
+    }
+    const char *args[] = {"--no-video-title-show", "--quiet", "--network-caching=1000"};
+    libvlc_instance_t *instance = g_vlcApi.newInstance(3, args);
+    if (!instance) {
+        const char *details = g_vlcApi.errorMessage ? g_vlcApi.errorMessage() : nullptr;
+        log(QStringLiteral("libvlc_new failed.%1").arg(details && *details ? QStringLiteral(" ") + QString::fromUtf8(details) : QString()));
+        return 4;
+    }
+    libvlc_media_player_t *player = g_vlcApi.playerNew(instance);
+    if (!player) {
+        log(QStringLiteral("libvlc_media_player_new failed."));
+        g_vlcApi.instanceRelease(instance);
+        return 5;
+    }
+    g_vlcApi.playerRelease(player);
+    g_vlcApi.instanceRelease(instance);
+    log(QStringLiteral("VLC initialized successfully."));
+    return 0;
+}
+
 }
 
 int main(int argc, char *argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--smoke-test")) {
+            QCoreApplication app(argc, argv);
+            return streamlinkapp::runVlcSmokeTest();
+        }
+    }
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Streamlink Multistream"));
     app.setOrganizationName(QStringLiteral("Gamoda"));
     app.setWindowIcon(streamlinkapp::makeIcon(streamlinkapp::SVG_APP_ICON, 32));
     streamlinkapp::MainWindow window;
     if (!window.isReady()) {
-        if (app.arguments().contains(QStringLiteral("--smoke-test"))) return 2;
         const QString details = window.startupError().isEmpty() ? QStringLiteral("Причина не определена.") : window.startupError();
         QMessageBox::critical(nullptr, QStringLiteral("Ошибка запуска VLC"), details + QStringLiteral("\n\nПодробный лог: streamlink-multistream.log рядом с приложением."));
         return 2;
     }
-    if (app.arguments().contains(QStringLiteral("--smoke-test"))) { window.close(); return 0; }
     window.show();
     return app.exec();
 }
