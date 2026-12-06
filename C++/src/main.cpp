@@ -1251,13 +1251,19 @@ private:
 class AccountsWebPage : public QWebEnginePage {
     Q_OBJECT
 public:
-    explicit AccountsWebPage(QWebEngineProfile *profile, QObject *parent = nullptr)
-        : QWebEnginePage(profile, parent) {}
+    explicit AccountsWebPage(QWebEngineProfile *profile, QWebEngineView *view, QObject *parent = nullptr)
+        : QWebEnginePage(profile, parent), view_(view) {}
 
 protected:
     QWebEnginePage *createWindow(WebWindowType) override {
-        return this;
+        if (!view_) return nullptr;
+        auto *popupPage = new AccountsWebPage(profile(), view_, view_);
+        view_->setPage(popupPage);
+        return popupPage;
     }
+
+private:
+    QPointer<QWebEngineView> view_;
 };
 
 class AccountsOverlay : public QWidget {
@@ -1357,7 +1363,7 @@ public:
 
         view_ = new QWebEngineView(card_);
         view_->setObjectName(QStringLiteral("accountsWebView"));
-        view_->setPage(new AccountsWebPage(profile_, view_));
+        view_->setPage(new AccountsWebPage(profile_, view_, view_));
         view_->page()->setBackgroundColor(QColor(14, 14, 16));
         view_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
         view_->page()->settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
@@ -1444,7 +1450,10 @@ private:
     }
 
     void applyTwitchToken() {
-        const QByteArray token = tokenInput_->text().trimmed().toUtf8();
+        QByteArray token = tokenInput_->text().trimmed().toUtf8();
+        if (token.startsWith("auth-token=")) token.remove(0, 11);
+        const qsizetype separator = token.indexOf(';');
+        if (separator >= 0) token = token.left(separator);
         if (token.isEmpty() || !profile_) {
             status_->setText(QStringLiteral("Введите auth-token Twitch."));
             return;
