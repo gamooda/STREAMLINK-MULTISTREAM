@@ -25,7 +25,7 @@ Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to t
 
 - Windows 10/11 x64
 - Visual Studio 2022 C++ toolchain
-- Qt 6.8 Widgets, Network, Svg and WebEngineWidgets
+- Qt 6.8 Widgets, Network, Svg, WebEngineWidgets and Declarative
 - VLC 3.x Windows runtime
 - CMake 3.24+
 
