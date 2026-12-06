@@ -218,6 +218,7 @@ public:
     static int smokeTest(const QString &appDir) {
         const QString executable = QDir(appDir).filePath(QStringLiteral("tools/mpv/mpv.exe"));
         const QString logPath = QDir(appDir).filePath(QStringLiteral("streamlink-multistream.log"));
+        const QString mpvLogPath = QDir(appDir).filePath(QStringLiteral("mpv-smoke.log"));
         auto log = [&logPath](const QString &message) {
             QFile file(logPath);
             if (file.open(QIODevice::WriteOnly | QIODevice::Append)) file.write((message + QLatin1Char('\n')).toUtf8());
@@ -225,11 +226,6 @@ public:
         if (!QFileInfo::exists(executable)) {
             log(QStringLiteral("MPV executable missing: %1").arg(executable));
             return 2;
-        }
-        HWND host = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 0, 0, 640, 360, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (!host) {
-            log(QStringLiteral("Could not create Win32 host window: %1").arg(GetLastError()));
-            return 3;
         }
         const QString pipeName = QStringLiteral("StreamlinkMpvSmoke_%1_%2")
             .arg(GetCurrentProcessId())
@@ -240,29 +236,36 @@ public:
         process.setArguments({
             QStringLiteral("--no-config"),
             QStringLiteral("--idle=yes"),
-            QStringLiteral("--force-window=yes"),
             QStringLiteral("--terminal=no"),
-            QStringLiteral("--osc=no"),
-            QStringLiteral("--wid=%1").arg(static_cast<qulonglong>(reinterpret_cast<quintptr>(host))),
             QStringLiteral("--input-ipc-server=%1").arg(pipePath),
-            QStringLiteral("--vo=gpu")
+            QStringLiteral("--vo=null"),
+            QStringLiteral("--msg-level=all=debug"),
+            QStringLiteral("--log-file=%1").arg(mpvLogPath)
         });
         process.setProcessChannelMode(QProcess::SeparateChannels);
         process.start();
         if (!process.waitForStarted(5000)) {
             log(QStringLiteral("MPV failed to start: %1").arg(process.errorString()));
-            DestroyWindow(host);
-            return 4;
+            return 3;
         }
         QLocalSocket socket;
-        socket.connectToServer(pipeName, QIODevice::ReadWrite);
+        socket.connectToServer(pipePath, QIODevice::ReadWrite);
         if (!socket.waitForConnected(6000)) {
+            const QString state = QStringLiteral("Process state=%1 exitCode=%2")
+                .arg(static_cast<int>(process.state()))
+                .arg(process.exitCode());
             const QString details = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
-            log(QStringLiteral("MPV IPC connection failed: %1 %2").arg(socket.errorString(), details));
-            process.kill();
-            process.waitForFinished(2000);
-            DestroyWindow(host);
-            return 5;
+            log(QStringLiteral("MPV IPC connection failed: %1. %2 %3")
+                .arg(socket.errorString(), state, details));
+            if (QFileInfo::exists(mpvLogPath)) {
+                QFile mpvLog(mpvLogPath);
+                if (mpvLog.open(QIODevice::ReadOnly)) log(QString::fromUtf8(mpvLog.readAll()).right(12000));
+            }
+            if (process.state() != QProcess::NotRunning) {
+                process.kill();
+                process.waitForFinished(2000);
+            }
+            return 4;
         }
         QJsonObject request;
         QJsonArray command;
@@ -301,15 +304,17 @@ public:
             process.kill();
             process.waitForFinished(1000);
         }
-        DestroyWindow(host);
         if (!success) {
             log(QStringLiteral("MPV IPC idle-active check failed."));
-            return 6;
+            if (QFileInfo::exists(mpvLogPath)) {
+                QFile mpvLog(mpvLogPath);
+                if (mpvLog.open(QIODevice::ReadOnly)) log(QString::fromUtf8(mpvLog.readAll()).right(12000));
+            }
+            return 5;
         }
-        log(QStringLiteral("MPV initialized successfully."));
+        log(QStringLiteral("MPV IPC initialized successfully."));
         return 0;
     }
-
 private:
     void observe(const QString &name, int id) {
         QJsonArray command;
