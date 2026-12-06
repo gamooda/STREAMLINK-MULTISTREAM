@@ -1,0 +1,41 @@
+# Streamlink Multistream
+
+Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Twitch and Kick stream URLs; VLC renders playback inside the application.
+
+## Features
+
+- Twitch and Kick channel list with saved quality per channel.
+- Channel metadata, live status and circular avatars.
+- Streamlink quality selection and fallback qualities.
+- Embedded VLC playback, pause, volume, mute and fullscreen.
+- Collapsible sidebar, frameless window, animated controls and add-channel modal.
+- `channels.json` is stored beside the executable.
+
+## Windows package
+
+The GitHub Actions workflow builds a portable x64 package containing the application, Qt runtime, VLC runtime and portable Streamlink. Download the `Streamlink-Multistream-Windows` artifact from the latest successful **Build Windows** workflow run.
+
+Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to the executable. Twitch and Kick URLs can be added from the plus button.
+
+## Build requirements
+
+- Windows 10/11 x64
+- Visual Studio 2022 C++ toolchain
+- Qt 6.8 Widgets, Network and Svg
+- VLC 3.x Windows SDK
+- CMake 3.24+
+
+```powershell
+cmake -S C++ -B build -A x64 -DVLC_ROOT="C:/path/to/vlc"
+cmake --build build --config Release
+```
+
+The runtime package must also contain the VLC DLLs and plugins, plus a Streamlink Windows portable distribution under `tools/streamlink`.
+
+## Python snapshot
+
+The pre-port Python source is preserved in [`archive/python-v1.zip`](archive/python-v1.zip). It is kept as an archive and is not used by the C++ build.
+
+## Notes
+
+The provided Python source has one active VLC playback surface. The channel list can contain multiple Twitch/Kick channels, but playback switches between channels rather than showing simultaneous video tiles. This C++ port preserves that existing behavior.
