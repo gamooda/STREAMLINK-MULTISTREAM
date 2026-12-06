@@ -2852,14 +2852,14 @@ private:
         if (badge_->pos() != target) badge_->move(target);
     }
     void showPauseBadge() {
-        if (modalOpen_) return;
+        if (modalOpen_ || (accountsOverlay_ && accountsOverlay_->isVisible())) return;
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         badge_->showPersistent(SVG_PAUSE, center);
         badgeTimer_->start();
     }
     void showPlayFade() {
-        if (modalOpen_) return;
+        if (modalOpen_ || (accountsOverlay_ && accountsOverlay_->isVisible())) return;
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         badge_->showFade(SVG_PLAY, center, 450);
