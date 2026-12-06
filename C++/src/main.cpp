@@ -53,6 +53,7 @@
 #include <QMessageBox>
 #include <QWindow>
 #include <QScreen>
+#include <QPixmap>
 #include <QWindowStateChangeEvent>
 #include <QHash>
 #include <QSet>
@@ -692,9 +693,19 @@ private:
 class AddChannelModal : public QWidget {
     Q_OBJECT
 public:
-    explicit AddChannelModal(QWidget *parent = nullptr) : QWidget(parent) {
+    explicit AddChannelModal(QWidget *parent = nullptr) : QWidget(parent, Qt::Dialog | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
         setAttribute(Qt::WA_TranslucentBackground, true);
         setFocusPolicy(Qt::StrongFocus);
+        setWindowModality(Qt::WindowModal);
+        setWindowTitle(QStringLiteral("Добавить канал"));
+        backdrop_ = new QLabel(this);
+        backdrop_->setObjectName(QStringLiteral("modalBackdrop"));
+        backdrop_->setScaledContents(true);
+        backdrop_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        auto *blur = new QGraphicsBlurEffect(backdrop_);
+        blur->setBlurRadius(14.0);
+        backdrop_->setGraphicsEffect(blur);
+        backdrop_->hide();
         auto *root = new QVBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
@@ -757,6 +768,26 @@ public:
         row->addStretch();
         root->addLayout(row);
         root->addStretch();
+        card_->raise();
+    }
+    void setBackdrop(const QPixmap &pixmap) {
+        if (pixmap.isNull()) {
+            clearBackdrop();
+            return;
+        }
+        QPixmap tinted = pixmap;
+        QPainter painter(&tinted);
+        painter.fillRect(tinted.rect(), QColor(14, 14, 16, 104));
+        painter.end();
+        backdrop_->setPixmap(tinted);
+        backdrop_->setGeometry(rect());
+        backdrop_->show();
+        backdrop_->lower();
+        card_->raise();
+    }
+    void clearBackdrop() {
+        backdrop_->clear();
+        backdrop_->hide();
     }
     void openModal() {
         input_->clear();
@@ -775,6 +806,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.fillRect(rect(), QColor(14, 14, 16, 184));
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        if (backdrop_) backdrop_->setGeometry(rect());
     }
     bool eventFilter(QObject *object, QEvent *event) override {
         if (object == input_ && event->type() == QEvent::KeyPress) {
@@ -795,6 +830,7 @@ private slots:
         if (!value.isEmpty()) emit submitted(value);
     }
 private:
+    QLabel *backdrop_ = nullptr;
     QWidget *card_ = nullptr;
     QLineEdit *input_ = nullptr;
 };
@@ -947,7 +983,7 @@ private:
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow() {
-        setWindowFlags(Qt::FramelessWindowHint);
+        setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         setWindowTitle(QStringLiteral("Twitch VLC Viewer"));
         resize(1280, 760);
         setMinimumSize(900, 540);
@@ -1011,10 +1047,17 @@ protected:
                 if (modalOpen_) modal_->hide();
             } else {
                 QTimer::singleShot(0, this, [this] {
-                    restoreToAvailableWorkArea();
+                    if (!fullscreenRestorePending_) restoreToAvailableWorkArea();
                     updateOverlayGeometry();
                     syncBadgePosition();
-                    if (modalOpen_) syncModalGeometry();
+                    if (modalOpen_) {
+                        syncModalGeometry();
+                        if (!modal_->isVisible()) {
+                            modal_->show();
+                            modal_->raise();
+                            modal_->activateWindow();
+                        }
+                    }
                 });
             }
         } else if (event->type() == QEvent::ActivationChange) {
@@ -1042,7 +1085,7 @@ protected:
             auto *key = static_cast<QKeyEvent *>(event);
             if (key->key() == Qt::Key_Escape) {
                 if (modalOpen_) { closeAddModal(); return true; }
-                if (isFullScreen()) { toggleFullscreen(); return true; }
+                if (fullscreenMode_) { toggleFullscreen(); return true; }
             }
         } else if (type == QEvent::MouseButtonPress) {
             auto *mouse = static_cast<QMouseEvent *>(event);
@@ -1088,8 +1131,7 @@ protected:
         killCurrentResolver();
         if (barAnimation_) barAnimation_->stop();
         if (sidebarAnimation_) sidebarAnimation_->stop();
-        if (modal_) { modal_->hide(); modal_->close(); }
-        removeModalBlur();
+        if (modal_) { modal_->hide(); modal_->clearBackdrop(); modal_->close(); }
         const auto replies = findChildren<QNetworkReply *>();
         for (QNetworkReply *reply : replies) reply->abort();
         stopPlayer();
@@ -1103,9 +1145,9 @@ protected:
     }
 
 private:
-    void restoreToAvailableWorkArea() {
+    void restoreToAvailableWorkArea(const QRect &requestedGeometry = QRect()) {
         if (isMaximized() || isFullScreen() || isMinimized()) return;
-        QRect restored = normalGeometry();
+        QRect restored = requestedGeometry.isValid() && !requestedGeometry.isEmpty() ? requestedGeometry : normalGeometry();
         if (!restored.isValid() || restored.isEmpty()) restored = geometry();
         QScreen *screen = QGuiApplication::screenAt(restored.center());
         if (!screen) screen = QGuiApplication::screenAt(QCursor::pos());
@@ -1472,42 +1514,48 @@ private:
         sidebar_->setMaximumWidth(width);
     }
 
-    void applyModalBlur() {
-        removeModalBlur();
-        const QList<QWidget *> targets = {sidebar_, titleBar_, infoBar_, controlBar_};
-        for (QWidget *widget : targets) {
-            auto *effect = new QGraphicsBlurEffect(widget);
-            effect->setBlurRadius(12);
-            widget->setGraphicsEffect(effect);
-            blurEffects_.insert(widget, effect);
+    void captureModalBackdrop() {
+        if (!modal_) return;
+        const QRect windowRect = frameGeometry();
+        if (!windowRect.isValid() || windowRect.isEmpty()) return;
+        QScreen *screen = QGuiApplication::screenAt(windowRect.center());
+        if (!screen) screen = QGuiApplication::primaryScreen();
+        if (!screen) return;
+        const QRect screenRect = screen->geometry();
+        const QRect captureRect = windowRect.intersected(screenRect);
+        if (captureRect.isEmpty()) return;
+        const QRect localRect = captureRect.translated(-screenRect.topLeft());
+        const QPixmap captured = screen->grabWindow(0, localRect.x(), localRect.y(), localRect.width(), localRect.height());
+        if (captured.isNull()) {
+            modal_->clearBackdrop();
+            return;
         }
-    }
-
-    void removeModalBlur() {
-        for (auto it = blurEffects_.begin(); it != blurEffects_.end(); ++it) {
-            if (it.key()) it.key()->setGraphicsEffect(nullptr);
-        }
-        blurEffects_.clear();
+        QPixmap background(windowRect.size());
+        background.fill(QColor(14, 14, 16));
+        QPainter painter(&background);
+        painter.drawPixmap(captureRect.topLeft() - windowRect.topLeft(), captured);
+        painter.end();
+        modal_->setBackdrop(background);
     }
 
     void syncModalGeometry() {
-        if (modal_ && modal_->isVisible()) modal_->setGeometry(rect());
+        if (modal_ && modal_->isVisible()) modal_->setGeometry(frameGeometry());
     }
 
     void openAddModal() {
         if (modalOpen_) return;
         modalOpen_ = true;
-        applyModalBlur();
         hideBadge();
         if (overlay_->isVisible()) overlay_->hide();
-        modal_->setGeometry(rect());
+        modal_->setGeometry(frameGeometry());
+        captureModalBackdrop();
         modal_->openModal();
     }
 
     void closeAddModal() {
         if (!modalOpen_ && !modal_->isVisible()) return;
         modal_->hide();
-        removeModalBlur();
+        modal_->clearBackdrop();
         modalOpen_ = false;
         if (!currentUrl_.isEmpty()) {
             QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
@@ -1902,22 +1950,51 @@ private:
 
     void toggleFullscreen() {
         if (modalOpen_) return;
-        if (isFullScreen()) {
-            titleBar_->show();
-            sidebar_->show();
-            if (!currentUrl_.isEmpty()) infoBar_->show();
-            if (wasMaximized_) showMaximized();
-            else showNormal();
-            fullscreenButton_->setIcon(makeIcon(SVG_FULLSCREEN, 18));
-        } else {
+        if (!fullscreenMode_) {
             wasMaximized_ = isMaximized();
+            fullscreenRestoreGeometry_ = wasMaximized_ ? normalGeometry() : geometry();
+            if (!fullscreenRestoreGeometry_.isValid() || fullscreenRestoreGeometry_.isEmpty()) fullscreenRestoreGeometry_ = geometry();
+            fullscreenMode_ = true;
             titleBar_->hide();
             sidebar_->hide();
             infoBar_->hide();
             showFullScreen();
             fullscreenButton_->setIcon(makeIcon(SVG_EXIT_FULLSCREEN, 18));
+        } else {
+            fullscreenMode_ = false;
+            fullscreenRestorePending_ = true;
+            titleBar_->show();
+            sidebar_->show();
+            if (!currentUrl_.isEmpty()) infoBar_->show();
+            showNormal();
+            fullscreenButton_->setIcon(makeIcon(SVG_FULLSCREEN, 18));
+            QTimer::singleShot(0, this, [this] {
+                if (closing_) {
+                    fullscreenRestorePending_ = false;
+                    return;
+                }
+                if (wasMaximized_) {
+                    showMaximized();
+                } else {
+                    showNormal();
+                    restoreToAvailableWorkArea(fullscreenRestoreGeometry_);
+                }
+                fullscreenRestorePending_ = false;
+                QTimer::singleShot(80, this, [this] {
+                    if (fullscreenMode_ || closing_) return;
+                    if (videoFrame_) videoFrame_->update();
+                    updateOverlayGeometry();
+                    syncBadgePosition();
+                    if (modalOpen_) syncModalGeometry();
+                });
+            });
         }
-        QTimer::singleShot(50, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+        QTimer::singleShot(50, this, [this] {
+            if (!fullscreenRestorePending_) {
+                updateOverlayGeometry();
+                syncBadgePosition();
+            }
+        });
     }
 
     void updateOverlayGeometry() {
@@ -2005,7 +2082,6 @@ private:
     QHash<QString, ChannelCard *> channelCards_;
     QHash<QString, ChannelMeta> metadata_;
     QSet<QString> metadataInflight_;
-    QHash<QWidget *, QGraphicsBlurEffect *> blurEffects_;
     QNetworkAccessManager *network_ = nullptr;
     libvlc_instance_t *vlc_ = nullptr;
     libvlc_media_player_t *player_ = nullptr;
@@ -2021,6 +2097,9 @@ private:
     bool paused_ = false;
     bool muted_ = false;
     bool wasMaximized_ = false;
+    bool fullscreenMode_ = false;
+    bool fullscreenRestorePending_ = false;
+    QRect fullscreenRestoreGeometry_;
     bool playbackStarted_ = false;
     bool loading_ = false;
     bool barHiding_ = false;
