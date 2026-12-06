@@ -28,6 +28,7 @@ target_link_libraries(StreamlinkMultistream PRIVATE
     Qt6::Network
     Qt6::Svg
     user32
+    ole32
 )
 
 target_include_directories(StreamlinkMultistream PRIVATE "${WEBVIEW2_INCLUDE_DIR}")
