@@ -109,11 +109,13 @@ jobs:
           VLC DLLs and plugins are included. Streamlink is in tools/streamlink.
           channels.json is created beside the application after the first launch.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
-          & $exe --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "Smoke test failed: $LASTEXITCODE" }
+          $smokeOutput = & $exe --smoke-test 2>&1
+          $smokeExitCode = $LASTEXITCODE
+          $startupText = ($smokeOutput | Out-String)
           $startupLog = Join-Path $stage 'streamlink-multistream.log'
-          if (-not (Test-Path $startupLog)) { throw 'VLC smoke-test log was not created' }
-          $startupText = Get-Content $startupLog -Raw
+          $startupText | Set-Content -Path $startupLog -Encoding UTF8
+          Write-Host $startupText
+          if ($smokeExitCode -ne 0) { throw "Smoke test failed: $smokeExitCode. $startupText" }
           if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
