@@ -54,6 +54,11 @@
 #include <QWindow>
 #include <QScreen>
 #include <QPixmap>
+#include <QThread>
+#include <QCryptographicHash>
+#include <QSaveFile>
+#include <QDateTime>
+#include <atomic>
 #include <QWindowStateChangeEvent>
 #include <QHash>
 #include <QSet>
@@ -358,6 +363,20 @@ QPixmap circularPixmap(const QByteArray &bytes, int size) {
     return result;
 }
 
+QPixmap grayscalePixmap(const QPixmap &source) {
+    if (source.isNull()) return {};
+    QImage image = source.toImage().convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < image.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int gray = qGray(pixel);
+            line[x] = qRgba(gray, gray, gray, qAlpha(pixel));
+        }
+    }
+    return QPixmap::fromImage(image);
+}
+
 QString streamlinkQuality(const QString &quality) {
     if (quality == QStringLiteral("480p30")) return QStringLiteral("480p30,480p,worst");
     if (quality == QStringLiteral("360p30")) return QStringLiteral("360p30,360p,worst");
@@ -388,6 +407,8 @@ struct ChannelMeta {
     bool isLive = false;
     QPixmap avatar32;
     QPixmap avatar36;
+    QString cachedAvatarUrl;
+    bool avatarCacheFresh = false;
 };
 
 struct ChannelEntry {
@@ -496,6 +517,7 @@ public:
         categoryText_ = !isLive_ ? QStringLiteral("Офлайн") : meta.category;
         categoryLabel_->setFullText(categoryText_);
         avatarPixmap_ = meta.avatar32;
+        avatarGrayscale_ = grayscalePixmap(avatarPixmap_);
         applyAvatar();
         QString tip = entry_.name;
         if (!categoryText_.isEmpty()) tip += QLatin1Char('\n') + categoryText_;
@@ -557,7 +579,8 @@ protected:
 private:
     void applyAvatar() {
         if (!avatarPixmap_.isNull()) {
-            avatar_->setPixmap(compact_ ? avatarPixmap_.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation) : avatarPixmap_);
+            const QPixmap &display = isLive_ ? avatarPixmap_ : avatarGrayscale_;
+            avatar_->setPixmap(compact_ ? display.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation) : display);
             avatar_->setText({});
         } else {
             avatar_->setPixmap({});
@@ -598,6 +621,7 @@ private:
     QComboBox *qualityCombo_ = nullptr;
     QPushButton *deleteButton_ = nullptr;
     QPixmap avatarPixmap_;
+    QPixmap avatarGrayscale_;
     QString categoryText_;
     bool hovered_ = false;
     bool active_ = false;
@@ -970,6 +994,14 @@ protected:
             painter.drawRoundedRect(pill, 24, 24);
             painter.setPen(QColor(239, 239, 241));
             painter.drawText(pill, Qt::AlignCenter, text);
+        } else if (state_ == QStringLiteral("idle")) {
+            painter.fillRect(rect(), QColor(14, 14, 16, 255));
+            QFont font = painter.font();
+            font.setPointSize(15);
+            font.setWeight(QFont::DemiBold);
+            painter.setFont(font);
+            painter.setPen(QColor(173, 173, 184));
+            painter.drawText(rect().adjusted(24, 24, -24, -24), Qt::AlignCenter | Qt::TextWordWrap, QStringLiteral("Выберите канал для просмотра"));
         }
     }
 private:
@@ -978,6 +1010,125 @@ private:
     int angle_ = 0;
     QTimer *timer_ = nullptr;
     QTimer *clickTimer_ = nullptr;
+};
+
+
+class VlcWorker : public QObject {
+    Q_OBJECT
+public:
+    VlcWorker(libvlc_instance_t *instance, libvlc_media_player_t *player, std::shared_ptr<std::atomic<int>> sessionToken)
+        : instance_(instance), player_(player), sessionToken_(std::move(sessionToken)) {}
+
+    void initialize(quintptr windowHandle, int volume) {
+        if (!player_ || !instance_) {
+            emit initialized(false, QStringLiteral("Не удалось инициализировать VLC-плеер."));
+            return;
+        }
+        libvlc_video_set_mouse_input(player_, 0);
+        libvlc_video_set_key_input(player_, 0);
+        libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(windowHandle));
+        libvlc_audio_set_volume(player_, volume);
+        pollTimer_ = new QTimer(this);
+        pollTimer_->setInterval(200);
+        connect(pollTimer_, &QTimer::timeout, this, [this] { pollPlayback(); });
+        emit initialized(true, {});
+    }
+
+    void stopForRequest(int session) {
+        if (shuttingDown_ || !isCurrent(session)) return;
+        if (pollTimer_) pollTimer_->stop();
+        activeSession_ = session;
+        if (player_) libvlc_media_player_stop(player_);
+        if (!isCurrent(session)) return;
+        emit playerStopped(session);
+    }
+
+    void openStream(const QString &url, int session, int volume) {
+        if (shuttingDown_ || !isCurrent(session) || !player_ || !instance_) return;
+        if (pollTimer_) pollTimer_->stop();
+        if (activeSession_ != session) {
+            libvlc_media_player_stop(player_);
+            if (!isCurrent(session)) return;
+        }
+        const QByteArray encodedUrl = url.toUtf8();
+        libvlc_media_t *media = libvlc_media_new_location(instance_, encodedUrl.constData());
+        if (!media) {
+            if (isCurrent(session)) emit streamFailed(session, QStringLiteral("Не удалось открыть поток VLC"));
+            return;
+        }
+        libvlc_media_player_set_media(player_, media);
+        libvlc_media_release(media);
+        if (!isCurrent(session)) {
+            libvlc_media_player_stop(player_);
+            return;
+        }
+        libvlc_audio_set_volume(player_, volume);
+        if (libvlc_media_player_play(player_) != 0) {
+            if (isCurrent(session)) emit streamFailed(session, QStringLiteral("VLC не смог запустить поток"));
+            return;
+        }
+        activeSession_ = session;
+        if (pollTimer_) pollTimer_->start();
+    }
+
+    void setPaused(int session, bool paused) {
+        if (shuttingDown_ || !isCurrent(session) || activeSession_ != session || !player_) return;
+        libvlc_media_player_set_pause(player_, paused ? 1 : 0);
+    }
+
+    void setVolume(int volume) {
+        if (shuttingDown_ || !player_) return;
+        libvlc_audio_set_volume(player_, qBound(0, volume, 100));
+    }
+
+    void shutdown() {
+        if (shuttingDown_) return;
+        shuttingDown_ = true;
+        if (pollTimer_) pollTimer_->stop();
+        if (player_) {
+            libvlc_media_player_stop(player_);
+            libvlc_media_player_set_hwnd(player_, nullptr);
+            libvlc_media_player_release(player_);
+            player_ = nullptr;
+        }
+        if (instance_) {
+            libvlc_release(instance_);
+            instance_ = nullptr;
+        }
+        emit shutdownComplete();
+        QThread::currentThread()->quit();
+    }
+
+signals:
+    void initialized(bool success, const QString &error);
+    void playerStopped(int session);
+    void streamFailed(int session, const QString &message);
+    void playbackProgress(int session, bool hasTime, bool hasSize);
+    void shutdownComplete();
+
+private:
+    bool isCurrent(int session) const {
+        return sessionToken_ && sessionToken_->load(std::memory_order_acquire) == session;
+    }
+
+    void pollPlayback() {
+        if (shuttingDown_ || !player_ || activeSession_ <= 0 || !isCurrent(activeSession_)) {
+            if (pollTimer_ && activeSession_ > 0) pollTimer_->stop();
+            return;
+        }
+        const bool hasTime = libvlc_media_player_get_time(player_) > 0;
+        unsigned int width = 0;
+        unsigned int height = 0;
+        const bool hasSize = libvlc_video_get_size(player_, 0, &width, &height) == 0 && width > 0 && height > 0;
+        emit playbackProgress(activeSession_, hasTime, hasSize);
+    }
+
+    libvlc_instance_t *instance_ = nullptr;
+    libvlc_media_player_t *player_ = nullptr;
+    std::shared_ptr<std::atomic<int>> sessionToken_;
+    QTimer *pollTimer_ = nullptr;
+    int activeSession_ = 0;
+    bool shuttingDown_ = false;
 };
 
 class MainWindow : public QMainWindow {
@@ -995,7 +1146,7 @@ public:
         setStyleSheet(APP_STYLE);
         populateChannels();
         overlay_ = new VideoOverlay(this);
-        overlay_->setState({});
+        overlay_->setState(QStringLiteral("idle"), QStringLiteral("Выберите канал для просмотра"));
         connect(overlay_, &VideoOverlay::clicked, this, [this] { onOverlayClicked(); });
         connect(overlay_, &VideoOverlay::doubleClicked, this, [this] { onOverlayDoubleClicked(); });
         badge_ = new PlayPauseBadge;
@@ -1012,9 +1163,6 @@ public:
         badgeTimer_ = new QTimer(this);
         badgeTimer_->setInterval(50);
         connect(badgeTimer_, &QTimer::timeout, this, [this] { syncBadgePosition(); });
-        playbackTimer_ = new QTimer(this);
-        playbackTimer_->setInterval(200);
-        connect(playbackTimer_, &QTimer::timeout, this, [this] { checkPlaybackStarted(); });
         barAnimation_ = new QPropertyAnimation(controlBar_, "maximumHeight", this);
         barAnimation_->setDuration(220);
         barAnimation_->setEasingCurve(QEasingCurve::OutCubic);
@@ -1027,15 +1175,24 @@ public:
         sidebarAnimation_->setDuration(200);
         sidebarAnimation_->setEasingCurve(QEasingCurve::OutCubic);
         connect(sidebarAnimation_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) { applySidebarWidth(value); });
+        if (vlcReady_) startVlcWorker();
         for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
     }
 
-    bool isReady() const { return vlc_ != nullptr && player_ != nullptr; }
+    bool isReady() const { return vlcReady_; }
     QString startupError() const { return startupError_; }
 
     ~MainWindow() override {
-        stopPlayer();
-        if (vlc_) { libvlc_release(vlc_); vlc_ = nullptr; }
+        if (vlcThread_ && vlcThread_->isRunning()) {
+            if (!workerShutdownRequested_ && vlcWorker_) {
+                QPointer<VlcWorker> worker(vlcWorker_);
+                QMetaObject::invokeMethod(vlcWorker_, [worker] {
+                    if (worker) worker->shutdown();
+                }, Qt::BlockingQueuedConnection);
+                workerShutdownRequested_ = true;
+            }
+            vlcThread_->wait();
+        }
     }
 
 protected:
@@ -1107,7 +1264,7 @@ protected:
                     }
                 }
             }
-        } else if (type == QEvent::MouseButtonDblClick && object == videoFrame_ && !modalOpen_) {
+        } else if (type == QEvent::MouseButtonDblClick && object == videoFrame_ && canToggleFullscreen()) {
             toggleFullscreen();
             return true;
         }
@@ -1115,16 +1272,11 @@ protected:
     }
     void showEvent(QShowEvent *event) override {
         QMainWindow::showEvent(event);
-        if (!attached_ && player_ && videoFrame_) {
-            libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(videoFrame_->winId()));
-            attached_ = true;
-        }
         QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
     }
     void closeEvent(QCloseEvent *event) override {
         closing_ = true;
         ++sessionId_;
-        if (playbackTimer_) playbackTimer_->stop();
         if (geoTimer_) geoTimer_->stop();
         if (badgeTimer_) badgeTimer_->stop();
         hideBadge();
@@ -1134,10 +1286,13 @@ protected:
         if (modal_) { modal_->hide(); modal_->clearBackdrop(); modal_->close(); }
         const auto replies = findChildren<QNetworkReply *>();
         for (QNetworkReply *reply : replies) reply->abort();
-        stopPlayer();
-        if (vlc_) {
-            libvlc_release(vlc_);
-            vlc_ = nullptr;
+        sessionToken_->store(sessionId_, std::memory_order_release);
+        if (vlcWorker_ && vlcThread_ && vlcThread_->isRunning() && !workerShutdownRequested_) {
+            workerShutdownRequested_ = true;
+            QPointer<VlcWorker> worker(vlcWorker_);
+            QMetaObject::invokeMethod(vlcWorker_, [worker] {
+                if (worker) worker->shutdown();
+            }, Qt::QueuedConnection);
         }
         if (overlay_) overlay_->close();
         if (badge_) badge_->close();
@@ -1211,7 +1366,72 @@ private:
             vlc_ = nullptr;
             return;
         }
+        vlcReady_ = true;
         writeVlcLog(QStringLiteral("VLC initialized successfully."));
+    }
+
+    void startVlcWorker() {
+        if (!vlc_ || !player_ || vlcWorker_) return;
+        vlcThread_ = new QThread(this);
+        vlcWorker_ = new VlcWorker(vlc_, player_, sessionToken_);
+        vlc_ = nullptr;
+        player_ = nullptr;
+        vlcWorker_->moveToThread(vlcThread_);
+        connect(vlcThread_, &QThread::finished, vlcWorker_, &QObject::deleteLater);
+        connect(vlcWorker_, &VlcWorker::initialized, this, [this](bool success, const QString &error) {
+            if (success) return;
+            vlcReady_ = false;
+            startupError_ = error;
+            writeVlcLog(error);
+        }, Qt::QueuedConnection);
+        connect(vlcWorker_, &VlcWorker::streamFailed, this, [this](int session, const QString &message) {
+            onStreamError(message, session);
+        }, Qt::QueuedConnection);
+        connect(vlcWorker_, &VlcWorker::playbackProgress, this, [this](int session, bool hasTime, bool hasSize) {
+            if (session != sessionId_ || !loading_ || playbackStarted_) return;
+            if ((currentQuality_ == QStringLiteral("audio_only") && hasTime) ||
+                (currentQuality_ != QStringLiteral("audio_only") && hasTime && hasSize)) markPlaybackStarted();
+        }, Qt::QueuedConnection);
+        vlcThread_->start();
+        const quintptr windowHandle = reinterpret_cast<quintptr>(videoFrame_->winId());
+        const int volume = volumeSlider_->value();
+        QPointer<VlcWorker> worker(vlcWorker_);
+        QMetaObject::invokeMethod(vlcWorker_, [worker, windowHandle, volume] {
+            if (worker) worker->initialize(windowHandle, volume);
+        }, Qt::QueuedConnection);
+    }
+
+    void requestPlayerStop(int session) {
+        if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+        QPointer<VlcWorker> worker(vlcWorker_);
+        QMetaObject::invokeMethod(vlcWorker_, [worker, session] {
+            if (worker) worker->stopForRequest(session);
+        }, Qt::QueuedConnection);
+    }
+
+    void requestPlayerOpen(const QString &url, int session) {
+        if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+        QPointer<VlcWorker> worker(vlcWorker_);
+        const int volume = volumeSlider_->value();
+        QMetaObject::invokeMethod(vlcWorker_, [worker, url, session, volume] {
+            if (worker) worker->openStream(url, session, volume);
+        }, Qt::QueuedConnection);
+    }
+
+    void requestPlayerPause(int session, bool paused) {
+        if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+        QPointer<VlcWorker> worker(vlcWorker_);
+        QMetaObject::invokeMethod(vlcWorker_, [worker, session, paused] {
+            if (worker) worker->setPaused(session, paused);
+        }, Qt::QueuedConnection);
+    }
+
+    void requestPlayerVolume(int value) {
+        if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
+        QPointer<VlcWorker> worker(vlcWorker_);
+        QMetaObject::invokeMethod(vlcWorker_, [worker, value] {
+            if (worker) worker->setVolume(value);
+        }, Qt::QueuedConnection);
     }
 
     void buildUi() {
@@ -1440,16 +1660,19 @@ private:
         if (currentUrl_ == url) {
             currentUrl_.clear();
             ++sessionId_;
-            playbackTimer_->stop();
+            const int session = ++sessionId_;
+            sessionToken_->store(session, std::memory_order_release);
             playbackStarted_ = false;
             loading_ = false;
             paused_ = false;
             hideBadge();
             killCurrentResolver();
+            requestPlayerStop(session);
             infoBar_->hide();
-            stopPlayer();
-            overlay_->setState({});
-            overlay_->hide();
+            overlay_->setState(QStringLiteral("idle"), QStringLiteral("Выберите канал для просмотра"));
+            updateOverlayGeometry();
+            overlay_->show();
+            overlay_->raise();
             setLoading(false);
             animateControls(false);
         }
@@ -1564,10 +1787,11 @@ private:
     }
 
     void setLoading(bool loading) {
-        playButton_->setEnabled(!loading);
-        volumeButton_->setEnabled(!loading);
-        volumeSlider_->setEnabled(!loading);
-        fullscreenButton_->setEnabled(!loading);
+        const bool enabled = !loading && playbackStarted_ && !closing_;
+        playButton_->setEnabled(enabled);
+        volumeButton_->setEnabled(enabled);
+        volumeSlider_->setEnabled(enabled);
+        fullscreenButton_->setEnabled(enabled);
     }
 
     void updateInfoBar() {
@@ -1578,7 +1802,7 @@ private:
         const QString category = meta.category;
         if (title.isEmpty()) title = meta.isLive ? QStringLiteral("Прямой эфир") : (meta.name.isEmpty() ? QStringLiteral("Офлайн") : QStringLiteral("Без названия"));
         if (!meta.avatar36.isNull()) {
-            infoAvatar_->setPixmap(meta.avatar36);
+            infoAvatar_->setPixmap(meta.isLive ? meta.avatar36 : grayscalePixmap(meta.avatar36));
             infoAvatar_->setText({});
         } else {
             infoAvatar_->setPixmap({});
@@ -1616,19 +1840,67 @@ private:
         });
     }
 
+    QString avatarCacheImagePath(const QString &url) const {
+        const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex();
+        return QDir(appDirectory()).filePath(QStringLiteral("avatars/%1.img").arg(QString::fromLatin1(hash)));
+    }
+
+    QString avatarCacheInfoPath(const QString &url) const {
+        const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex();
+        return QDir(appDirectory()).filePath(QStringLiteral("avatars/%1.json").arg(QString::fromLatin1(hash)));
+    }
+
+    void loadCachedAvatar(const QString &url, ChannelMeta &meta) const {
+        QFile infoFile(avatarCacheInfoPath(url));
+        if (infoFile.open(QIODevice::ReadOnly)) {
+            const QJsonObject info = QJsonDocument::fromJson(infoFile.readAll()).object();
+            meta.avatarUrl = info.value(QStringLiteral("avatar_url")).toString();
+            meta.cachedAvatarUrl = meta.avatarUrl;
+        }
+        QFile imageFile(avatarCacheImagePath(url));
+        if (!imageFile.open(QIODevice::ReadOnly)) return;
+        const QByteArray bytes = imageFile.readAll();
+        if (bytes.isEmpty()) return;
+        meta.avatar32 = circularPixmap(bytes, 32);
+        meta.avatar36 = circularPixmap(bytes, 36);
+        const qint64 age = QFileInfo(avatarCacheImagePath(url)).lastModified().secsTo(QDateTime::currentDateTime());
+        meta.avatarCacheFresh = age >= 0 && age < 21600 && !meta.avatar32.isNull();
+    }
+
+    void saveAvatarCache(const QString &url, const ChannelMeta &meta, const QByteArray &bytes) const {
+        if (url.isEmpty() || bytes.isEmpty()) return;
+        const QString directory = QDir(appDirectory()).filePath(QStringLiteral("avatars"));
+        if (!QDir().mkpath(directory)) return;
+        QSaveFile imageFile(avatarCacheImagePath(url));
+        if (!imageFile.open(QIODevice::WriteOnly)) return;
+        if (imageFile.write(bytes) != bytes.size() || !imageFile.commit()) return;
+        QJsonObject info;
+        info.insert(QStringLiteral("avatar_url"), meta.avatarUrl);
+        info.insert(QStringLiteral("updated_at"), QDateTime::currentSecsSinceEpoch());
+        QSaveFile infoFile(avatarCacheInfoPath(url));
+        if (infoFile.open(QIODevice::WriteOnly)) {
+            infoFile.write(QJsonDocument(info).toJson(QJsonDocument::Compact));
+            infoFile.commit();
+        }
+    }
+
     void finishMetadata(const QString &url, ChannelMeta meta) {
         auto complete = [this, url, meta](const QByteArray &bytes) mutable {
             if (closing_) return;
             if (!bytes.isEmpty()) {
+                saveAvatarCache(url, meta, bytes);
                 meta.avatar32 = circularPixmap(bytes, 32);
                 meta.avatar36 = circularPixmap(bytes, 36);
+                meta.cachedAvatarUrl = meta.avatarUrl;
+                meta.avatarCacheFresh = true;
             }
             metadata_.insert(url, meta);
             metadataInflight_.remove(url);
             if (channelCards_.contains(url)) channelCards_.value(url)->applyMetadata(meta);
             if (currentUrl_ == url) updateInfoBar();
         };
-        if (!meta.avatarUrl.isEmpty()) requestBytes(meta.avatarUrl, complete);
+        const bool useCachedImage = meta.avatarCacheFresh && !meta.avatar32.isNull() && meta.avatarUrl == meta.cachedAvatarUrl;
+        if (!meta.avatarUrl.isEmpty() && !useCachedImage) requestBytes(meta.avatarUrl, complete);
         else complete({});
     }
 
@@ -1669,6 +1941,12 @@ private:
         metadataInflight_.insert(url);
         ChannelMeta meta;
         meta.name = parseChannelName(url);
+        loadCachedAvatar(url, meta);
+        if (!meta.avatar32.isNull()) {
+            metadata_.insert(url, meta);
+            if (channelCards_.contains(url)) channelCards_.value(url)->applyMetadata(meta);
+            if (currentUrl_ == url) updateInfoBar();
+        }
         if (url.contains(QStringLiteral("twitch.tv"), Qt::CaseInsensitive)) {
             QJsonObject payload;
             const QString query = QStringLiteral("query { user(login: \"%1\") { profileImageURL(width: 70) stream { title game { name } } } }").arg(meta.name);
@@ -1736,16 +2014,16 @@ private:
     }
 
     void startStream(const QString &url) {
-        if (closing_) return;
+        if (closing_ || url.isEmpty()) return;
         if (modalOpen_) closeAddModal();
         ++sessionId_;
         const int session = sessionId_;
+        sessionToken_->store(session, std::memory_order_release);
         currentUrl_ = url;
         currentQuality_ = qualityForUrl(url);
         playbackStarted_ = false;
         loading_ = true;
         paused_ = false;
-        playbackTimer_->stop();
         hideBadge();
         killCurrentResolver();
         requestMetadata(url);
@@ -1758,7 +2036,7 @@ private:
         overlay_->raise();
         animateControls(false);
         setLoading(true);
-        stopPlayer();
+        requestPlayerStop(session);
         if (session != sessionId_ || closing_) return;
         QString executable = findStreamlinkExecutable();
         if (executable.isEmpty()) {
@@ -1767,25 +2045,33 @@ private:
         }
         if (resolverTimer_) { resolverTimer_->stop(); resolverTimer_->deleteLater(); resolverTimer_ = nullptr; }
         resolver_ = new QProcess(this);
+        QPointer<QProcess> processGuard(resolver_);
         resolver_->setProgram(executable);
         resolver_->setArguments({QStringLiteral("--stream-url"), url, streamlinkQuality(currentQuality_)});
         resolver_->setProcessChannelMode(QProcess::SeparateChannels);
         resolverTimer_ = new QTimer(this);
         resolverTimer_->setSingleShot(true);
-        connect(resolverTimer_, &QTimer::timeout, this, [this, session] {
-            if (resolver_ && resolver_->state() != QProcess::NotRunning) {
-                resolver_->kill();
-                onStreamError(QStringLiteral("Таймаут streamlink (30с)"), session);
-            }
+        connect(resolverTimer_, &QTimer::timeout, this, [this, session, processGuard] {
+            if (session != sessionId_ || closing_ || !processGuard || resolver_ != processGuard) return;
+            killCurrentResolver();
+            onStreamError(QStringLiteral("Таймаут streamlink (30с)"), session);
         });
-        connect(resolver_, &QProcess::finished, this, [this, session](int exitCode, QProcess::ExitStatus) {
-            if (session != sessionId_ || closing_ || !resolver_) return;
-            resolverTimer_->stop();
-            const QString out = QString::fromUtf8(resolver_->readAllStandardOutput()).trimmed();
-            const QString error = QString::fromUtf8(resolver_->readAllStandardError()).trimmed();
+        connect(resolver_, &QProcess::finished, this, [this, session, processGuard](int exitCode, QProcess::ExitStatus) {
+            if (!processGuard) return;
+            if (session != sessionId_ || closing_ || resolver_ != processGuard) {
+                processGuard->deleteLater();
+                return;
+            }
+            if (resolverTimer_) {
+                resolverTimer_->stop();
+                resolverTimer_->deleteLater();
+                resolverTimer_ = nullptr;
+            }
+            const QString out = QString::fromUtf8(processGuard->readAllStandardOutput()).trimmed();
+            const QString error = QString::fromUtf8(processGuard->readAllStandardError()).trimmed();
             const QString streamUrl = out.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts).value(0).trimmed();
-            resolver_->deleteLater();
             resolver_ = nullptr;
+            processGuard->deleteLater();
             if (exitCode != 0) {
                 QString message = error.isEmpty() ? out : error;
                 if (message.isEmpty()) message = QStringLiteral("Streamlink error");
@@ -1799,11 +2085,10 @@ private:
             }
             onStreamResolved(streamUrl, session);
         });
-        connect(resolver_, &QProcess::errorOccurred, this, [this, session](QProcess::ProcessError error) {
-            if (session != sessionId_ || closing_) return;
+        connect(resolver_, &QProcess::errorOccurred, this, [this, session, processGuard](QProcess::ProcessError error) {
+            if (session != sessionId_ || closing_ || !processGuard || resolver_ != processGuard) return;
             if (error == QProcess::FailedToStart) {
-                if (resolverTimer_) resolverTimer_->stop();
-                if (resolver_) { resolver_->deleteLater(); resolver_ = nullptr; }
+                killCurrentResolver();
                 onStreamError(QStringLiteral("Не удалось запустить Streamlink"), session);
             }
         });
@@ -1812,41 +2097,26 @@ private:
     }
 
     void killCurrentResolver() {
-        if (resolverTimer_) resolverTimer_->stop();
-        if (!resolver_) return;
-        disconnect(resolver_, nullptr, this, nullptr);
-        if (resolver_->state() != QProcess::NotRunning) {
-            resolver_->kill();
-            resolver_->waitForFinished(1000);
+        if (resolverTimer_) {
+            resolverTimer_->stop();
+            resolverTimer_->deleteLater();
+            resolverTimer_ = nullptr;
         }
-        resolver_->deleteLater();
+        if (!resolver_) return;
+        QProcess *process = resolver_;
         resolver_ = nullptr;
-    }
-
-    void stopPlayer() {
-        if (!player_) return;
-        libvlc_media_player_stop(player_);
-        libvlc_media_player_set_hwnd(player_, nullptr);
-        libvlc_media_player_release(player_);
-        player_ = nullptr;
+        disconnect(process, nullptr, this, nullptr);
+        if (process->state() != QProcess::NotRunning) {
+            connect(process, &QProcess::finished, process, &QObject::deleteLater);
+            process->kill();
+        } else {
+            process->deleteLater();
+        }
     }
 
     void onStreamResolved(const QString &streamUrl, int session) {
         if (session != sessionId_ || closing_) return;
-        if (!vlc_) { onStreamError(QStringLiteral("Не удалось инициализировать VLC"), session); return; }
-        player_ = libvlc_media_player_new(vlc_);
-        if (!player_) { onStreamError(QStringLiteral("Не удалось создать VLC-плеер"), session); return; }
-        libvlc_video_set_mouse_input(player_, 0);
-        libvlc_video_set_key_input(player_, 0);
-        libvlc_media_t *media = libvlc_media_new_location(vlc_, streamUrl.toUtf8().constData());
-        if (!media) { onStreamError(QStringLiteral("Не удалось открыть поток VLC"), session); return; }
-        libvlc_media_player_set_media(player_, media);
-        libvlc_media_release(media);
-        libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(videoFrame_->winId()));
-        libvlc_audio_set_volume(player_, volumeSlider_->value());
-        if (libvlc_media_player_play(player_) != 0) { onStreamError(QStringLiteral("VLC не смог запустить поток"), session); return; }
-        currentSession_ = session;
-        playbackTimer_->start();
+        requestPlayerOpen(streamUrl, session);
     }
 
     void onStreamError(const QString &message, int session) {
@@ -1854,8 +2124,8 @@ private:
         loading_ = false;
         playbackStarted_ = false;
         paused_ = false;
-        playbackTimer_->stop();
-        stopPlayer();
+        killCurrentResolver();
+        requestPlayerStop(session);
         hideBadge();
         infoBar_->hide();
         setLoading(false);
@@ -1868,23 +2138,10 @@ private:
         overlay_->raise();
     }
 
-    void checkPlaybackStarted() {
-        if (!loading_ || playbackStarted_) return;
-        if (currentSession_ != sessionId_) { playbackTimer_->stop(); return; }
-        if (!player_) return;
-        const bool hasTime = libvlc_media_player_get_time(player_) > 0;
-        bool hasSize = false;
-        unsigned int width = 0;
-        unsigned int height = 0;
-        hasSize = libvlc_video_get_size(player_, 0, &width, &height) == 0 && width > 0 && height > 0;
-        if ((currentQuality_ == QStringLiteral("audio_only") && hasTime) || (currentQuality_ != QStringLiteral("audio_only") && hasTime && hasSize)) markPlaybackStarted();
-    }
-
     void markPlaybackStarted() {
-        if (currentSession_ != sessionId_) return;
+        if (closing_ || !loading_ || !sessionToken_ || sessionToken_->load(std::memory_order_acquire) != sessionId_) return;
         playbackStarted_ = true;
         loading_ = false;
-        playbackTimer_->stop();
         setLoading(false);
         playButton_->setIcon(makeIcon(SVG_PAUSE, 20));
         paused_ = false;
@@ -1899,14 +2156,19 @@ private:
         if (loading_ || closing_ || modalOpen_ || currentUrl_.isEmpty()) return;
         togglePlay();
     }
+    bool canToggleFullscreen() const {
+        return !closing_ && !modalOpen_ && !fullscreenRestorePending_ &&
+               !currentUrl_.isEmpty() && playbackStarted_;
+    }
+
     void onOverlayDoubleClicked() {
-        if (!modalOpen_) toggleFullscreen();
+        if (canToggleFullscreen()) toggleFullscreen();
     }
 
     void togglePlay() {
-        if (closing_ || modalOpen_ || currentUrl_.isEmpty() || !player_) return;
+        if (closing_ || modalOpen_ || currentUrl_.isEmpty() || !playbackStarted_) return;
         if (paused_) {
-            libvlc_media_player_play(player_);
+            requestPlayerPause(sessionId_, false);
             playButton_->setIcon(makeIcon(SVG_PAUSE, 20));
             paused_ = false;
             overlay_->setState(QStringLiteral("playing"));
@@ -1915,7 +2177,7 @@ private:
             overlay_->raise();
             showPlayFade();
         } else {
-            libvlc_media_player_set_pause(player_, 1);
+            requestPlayerPause(sessionId_, true);
             playButton_->setIcon(makeIcon(SVG_PLAY, 20));
             paused_ = true;
             overlay_->setState(QStringLiteral("playing"));
@@ -1938,7 +2200,7 @@ private:
     }
 
     void setVolume(int value) {
-        if (player_) libvlc_audio_set_volume(player_, value);
+        requestPlayerVolume(value);
         if (value == 0 && !muted_) {
             volumeButton_->setIcon(makeIcon(SVG_MUTE, 18));
             muted_ = true;
@@ -1949,7 +2211,7 @@ private:
     }
 
     void toggleFullscreen() {
-        if (modalOpen_) return;
+        if (!canToggleFullscreen()) return;
         if (!fullscreenMode_) {
             wasMaximized_ = isMaximized();
             fullscreenRestoreGeometry_ = wasMaximized_ ? normalGeometry() : geometry();
@@ -2079,6 +2341,9 @@ private:
 
     QString configPath_;
     QVector<ChannelEntry> channels_;
+    std::shared_ptr<std::atomic<int>> sessionToken_ = std::make_shared<std::atomic<int>>(0);
+    QThread *vlcThread_ = nullptr;
+    VlcWorker *vlcWorker_ = nullptr;
     QHash<QString, ChannelCard *> channelCards_;
     QHash<QString, ChannelMeta> metadata_;
     QSet<QString> metadataInflight_;
@@ -2091,9 +2356,9 @@ private:
     QString currentUrl_;
     QString currentQuality_ = QStringLiteral("best");
     int sessionId_ = 0;
-    int currentSession_ = 0;
     int preMuteVolume_ = 80;
-    bool attached_ = false;
+    bool vlcReady_ = false;
+    bool workerShutdownRequested_ = false;
     bool paused_ = false;
     bool muted_ = false;
     bool wasMaximized_ = false;
@@ -2137,7 +2402,6 @@ private:
     AddChannelModal *modal_ = nullptr;
     QTimer *geoTimer_ = nullptr;
     QTimer *badgeTimer_ = nullptr;
-    QTimer *playbackTimer_ = nullptr;
     QPropertyAnimation *barAnimation_ = nullptr;
     QVariantAnimation *sidebarAnimation_ = nullptr;
 };
