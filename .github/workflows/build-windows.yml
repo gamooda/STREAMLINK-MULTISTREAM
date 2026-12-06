@@ -28,8 +28,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          archives: qtbase qtsvg qtdeclarative
-          modules: qtwebengine qtshadertools qtwebchannel qtpositioning
+          archives: qtbase qtsvg
           cache: true
 
       - name: Download VLC runtime
@@ -56,9 +55,25 @@ jobs:
           if (-not (Test-Path (Join-Path $vlcRoot 'plugins'))) { throw 'VLC plugins directory not found beside libvlc.dll' }
           "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Download WebView2 SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.0.2903.40'
+          $package = Join-Path $env:RUNNER_TEMP "Microsoft.Web.WebView2.$version.nupkg"
+          $sdk = Join-Path $env:RUNNER_TEMP 'webview2-sdk'
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$version" -OutFile $package
+          Expand-Archive -Path $package -DestinationPath $sdk -Force
+          $header = Join-Path $sdk 'build/native/include/WebView2.h'
+          $loader = Join-Path $sdk 'runtimes/win-x64/native/WebView2Loader.dll'
+          if (-not (Test-Path $header)) { throw 'WebView2.h is missing from the NuGet package' }
+          if (-not (Test-Path $loader)) { throw 'x64 WebView2Loader.dll is missing from the NuGet package' }
+          "WEBVIEW2_SDK_DIR=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "WEBVIEW2_LOADER=$loader" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Configure CMake
         shell: pwsh
-        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DWEBVIEW2_SDK_DIR="$env:WEBVIEW2_SDK_DIR"
 
       - name: Build Release
         run: cmake --build build --config Release --parallel
@@ -83,43 +98,64 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:RUNNER_TEMP 'StreamlinkMultistream'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'vlc') | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
           $exe = Join-Path $stage 'StreamlinkMultistream.exe'
           Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
           & windeployqt --release --no-translations $exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
-          $webEngineProcess = Join-Path $env:QT_ROOT_DIR 'bin/QtWebEngineProcess.exe'
-          if (-not (Test-Path $webEngineProcess)) { throw 'QtWebEngineProcess.exe was not installed' }
-          Copy-Item $webEngineProcess $stage -Force
-          $webEngineResources = Join-Path $env:QT_ROOT_DIR 'resources'
-          if (-not (Test-Path (Join-Path $webEngineResources 'qtwebengine_resources.pak'))) { throw 'Qt WebEngine resource package is missing' }
-          $stageResources = Join-Path $stage 'resources'
-          New-Item -ItemType Directory -Force -Path $stageResources | Out-Null
-          Get-ChildItem -Path $webEngineResources -Force | Copy-Item -Destination $stageResources -Recurse -Force
-          $webEngineLocales = Join-Path $env:QT_ROOT_DIR 'translations/qtwebengine_locales'
-          if (-not (Test-Path (Join-Path $webEngineLocales 'en-US.pak'))) { throw 'Qt WebEngine English locale is missing' }
-          $stageLocales = Join-Path $stage 'translations/qtwebengine_locales'
-          New-Item -ItemType Directory -Force -Path $stageLocales | Out-Null
-          Get-ChildItem -Path $webEngineLocales -Force | Copy-Item -Destination $stageLocales -Recurse -Force
-          if (-not (Test-Path (Join-Path $stage 'Qt6WebEngineCore.dll'))) { throw 'Qt6WebEngineCore.dll was not deployed' }
-          if (-not (Test-Path (Join-Path $stage 'Qt6WebEngineWidgets.dll'))) { throw 'Qt6WebEngineWidgets.dll was not deployed' }
+          Copy-Item $env:WEBVIEW2_LOADER (Join-Path $stage 'WebView2Loader.dll') -Force
+          foreach ($runtime in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
+            $runtimeFile = Get-ChildItem -Path $env:VCToolsRedistDir -Filter $runtime -File -Recurse | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+            if (-not $runtimeFile) { throw "MSVC runtime file not found: $runtime" }
+            Copy-Item $runtimeFile.FullName (Join-Path $stage $runtime) -Force
+          }
           Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
           $pluginsSource = Join-Path $env:VLC_DIST 'plugins'
           $pluginsTarget = Join-Path $stage 'plugins'
           if (-not (Test-Path $pluginsSource)) { throw 'VLC plugins source directory missing' }
           Copy-Item $pluginsSource $pluginsTarget -Recurse -Force
-          $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
-          if ($pluginCount -lt 100) { throw "VLC plugin package looks incomplete: $pluginCount DLLs" }
-          foreach ($folder in @('lua', 'locale', 'share')) {
-            $source = Join-Path $env:VLC_DIST $folder
-            if (Test-Path $source) { Copy-Item $source (Join-Path $stage 'vlc') -Recurse -Force }
+          foreach ($folder in @('lua', 'gui', 'mux', 'stream_out', 'services_discovery', 'visualization', 'spu', 'text_renderer', 'control', 'keystore', 'video_splitter', 'meta_engine', 'misc')) {
+            $removePath = Join-Path $pluginsTarget $folder
+            if (Test-Path $removePath) { Remove-Item $removePath -Recurse -Force }
           }
+          $pluginAllowLists = @{
+            access = @('libhttp_plugin.dll', 'libhttps_plugin.dll', 'libfilesystem_plugin.dll', 'libimem_plugin.dll')
+            codec = @('libavcodec_plugin.dll', 'libfaad_plugin.dll', 'libd3d11va_plugin.dll', 'libdxva2_plugin.dll', 'librawvideo_plugin.dll')
+            demux = @('libadaptive_plugin.dll', 'libts_plugin.dll', 'libmp4_plugin.dll', 'libdemuxdump_plugin.dll', 'libes_plugin.dll')
+          }
+          foreach ($folder in $pluginAllowLists.Keys) {
+            $folderPath = Join-Path $pluginsTarget $folder
+            if (-not (Test-Path $folderPath)) { throw "Required VLC plugin folder is missing: $folder" }
+            Get-ChildItem -Path $folderPath -File -Filter '*.dll' | Where-Object { $_.Name -notin $pluginAllowLists[$folder] } | Remove-Item -Force
+            foreach ($requiredPlugin in $pluginAllowLists[$folder]) {
+              if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC plugin is missing: $requiredPlugin" }
+            }
+          }
+          foreach ($fileName in @('axvlc.dll', 'dxcompiler.dll', 'dxil.dll')) {
+            $filePath = Join-Path $stage $fileName
+            if (Test-Path $filePath) { Remove-Item $filePath -Force }
+          }
+          foreach ($folder in @('translations', 'generic', 'networkinformation', 'vlc')) {
+            $folderPath = Join-Path $stage $folder
+            if (Test-Path $folderPath) { Remove-Item $folderPath -Recurse -Force }
+          }
+          $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
+          if ($pluginCount -lt 15) { throw "Pruned VLC plugin package looks incomplete: $pluginCount DLLs" }
           Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
           $streamlinkRoot = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Directory | Select-Object -First 1
           if (-not $streamlinkRoot) { throw 'Packaged Streamlink runtime directory missing' }
           $optionalFfmpeg = Join-Path $streamlinkRoot.FullName 'ffmpeg'
           if (Test-Path $optionalFfmpeg) { Remove-Item $optionalFfmpeg -Recurse -Force }
+          Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -in @('__pycache__', 'tests', 'test', 'testing') } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
+          Get-ChildItem -Path $streamlinkRoot.FullName -File -Recurse | Where-Object { $_.Extension -eq '.pyc' -or $_.Name -match '^(pip|setuptools|wheel)' } | Remove-Item -Force
+          Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -match '^(pip|setuptools|wheel)(-|$)' } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
+          $pluginDirectories = Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Filter 'plugins' -Recurse
+          foreach ($pluginDirectory in $pluginDirectories) {
+            Get-ChildItem -Path $pluginDirectory.FullName -Force | Where-Object {
+              if ($_.PSIsContainer) { $_.Name -notin @('twitch', 'kick') }
+              else { $_.Name -notin @('__init__.py', 'twitch.py', 'kick.py') }
+            } | Remove-Item -Recurse -Force
+          }
           $remainingFfmpeg = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'ffmpeg.exe' -Recurse -File
           if ($remainingFfmpeg) { throw 'Optional FFmpeg executable was not removed from the portable package' }
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
@@ -142,8 +178,8 @@ jobs:
           $startupText = Get-Content $startupLog -Raw
           if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
           Write-Host $startupText
-          $webEngineSmoke = Start-Process -FilePath $exe -ArgumentList '--webengine-smoke-test' -Wait -PassThru
-          if ($webEngineSmoke.ExitCode -ne 0) { throw "Qt WebEngine smoke test failed: $($webEngineSmoke.ExitCode)" }
+          $webView2Smoke = Start-Process -FilePath $exe -ArgumentList '--webview2-smoke-test' -Wait -PassThru
+          if ($webView2Smoke.ExitCode -ne 0) { throw "WebView2 loader smoke test failed: $($webView2Smoke.ExitCode)" }
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
           "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
