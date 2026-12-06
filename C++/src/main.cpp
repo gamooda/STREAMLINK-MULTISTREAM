@@ -376,6 +376,99 @@ private:
     bool paused_ = false;
 };
 
+const QString SVG_PLUS = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'/></svg>");
+const QString SVG_PLAY = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M8 5v14l11-7z'/></svg>");
+const QString SVG_PAUSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M6 19h4V5H6v14zm8-14v14h4V5h-4z'/></svg>");
+const QString SVG_VOLUME = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'/></svg>");
+const QString SVG_MUTE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z'/></svg>");
+const QString SVG_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>");
+const QString SVG_EXIT_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>");
+const QString SVG_CLOSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/></svg>");
+const QString SVG_CHEVRON = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#adadb8'><path d='M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z'/></svg>");
+const QString SVG_CHEVRON_LEFT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#efeff1'><path d='M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z'/></svg>");
+const QString SVG_CHEVRON_RIGHT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#efeff1'><path d='M8.59 16.59L10 18l6-6-6-6-1.41 1.41L13.17 12z'/></svg>");
+const QString SVG_MINIMIZE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><path d='M5 12 H19'/></svg>");
+const QString SVG_MAXIMIZE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><rect x='5' y='5' width='14' height='14' rx='1'/></svg>");
+const QString SVG_RESTORE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><rect x='8' y='8' width='11' height='11' rx='1'/><path d='M5 16 V5 H16'/></svg>");
+const QString SVG_CLOSE_SMALL = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5'><path d='M6 6 L18 18 M18 6 L6 18'/></svg>");
+const QString SVG_APP_ICON = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#9147ff'><path d='M4 2 L20 2 L20 14 L16 18 L12 18 L12 21 L9 18 L4 18 Z M6 4 L6 16 L8 16 L11 19 L11 16 L16 16 L18 14 L18 4 Z M13 7 L15 7 L15 13 L13 13 Z M9 7 L11 7 L11 13 L9 13 Z'/></svg>");
+
+const QStringList QUALITIES = {
+    QStringLiteral("best"), QStringLiteral("1080p60"), QStringLiteral("720p60"),
+    QStringLiteral("480p30"), QStringLiteral("360p30"), QStringLiteral("160p30"),
+    QStringLiteral("audio_only")
+};
+
+const QString APP_STYLE = QStringLiteral(R"QSS(
+*:focus { outline: none; }
+QMainWindow { background-color: #0e0e10; border: none; }
+QWidget { color: #efeff1; font-family: "Segoe UI", "Inter", "Roobert", sans-serif; font-size: 13px; border: none; }
+#titleBar { background-color: #18181b; }
+QPushButton#minBtn, QPushButton#maxBtn { background-color: transparent; border: none; }
+QPushButton#minBtn:hover, QPushButton#maxBtn:hover { background-color: #2a2a2e; }
+QPushButton#closeBtn2 { background: transparent; border: none; }
+QPushButton#closeBtn2:hover { background-color: #eb0400; }
+#titleText { color: #efeff1; font-size: 12px; font-weight: 600; }
+#sidebar { background-color: #18181b; border: none; }
+#channelContainer { background-color: #18181b; border: none; }
+QScrollArea { background-color: #18181b; border: none; }
+QScrollArea > QWidget { background-color: #18181b; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
+QScrollBar::handle:vertical { background: #3a3a40; border-radius: 4px; min-height: 20px; }
+QScrollBar::handle:vertical:hover { background: #4a4a50; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: transparent; border: none; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; border: none; }
+QPushButton#sidebarToggleBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
+QPushButton#sidebarToggleBtn:hover { background-color: #2f2f35; }
+QPushButton#addButton { background-color: #9147ff; border: none; border-radius: 6px; }
+QPushButton#addButton:hover { background-color: #772ce8; }
+QPushButton#addButton:pressed { background-color: #5c16c5; }
+QPushButton#controlBtn { background-color: #1f1f23; border: none; border-radius: 6px; }
+QPushButton#controlBtn:hover { background-color: #2f2f35; }
+QPushButton#controlBtn:pressed { background-color: #3a3a40; }
+QPushButton#controlBtn:disabled { background-color: #16161a; }
+QPushButton#deleteBtn { background: transparent; border: none; border-radius: 4px; }
+QPushButton#deleteBtn:hover { background: #3a3a40; }
+QComboBox#cardQuality { background-color: #18181b; border: 1px solid #2a2a2e; border-radius: 4px; padding: 1px 16px 1px 6px; color: #efeff1; font-size: 10px; }
+QComboBox#cardQuality:hover { border-color: #9147ff; }
+QComboBox#cardQuality::drop-down { border: none; width: 14px; }
+QComboBox#cardQuality::down-arrow { image: none; width: 0; height: 0; }
+QComboBox#cardQuality QAbstractItemView { background-color: #18181b; border: 1px solid #2a2a2e; selection-background-color: #9147ff; color: #efeff1; padding: 2px; outline: none; font-size: 11px; }
+QComboBox#cardQuality QAbstractItemView::item { padding: 4px 8px; min-height: 20px; color: #efeff1; }
+QComboBox#cardQuality QAbstractItemView::item:hover { background-color: #26262c; }
+QComboBox#cardQuality QAbstractItemView::item:selected { background-color: #9147ff; color: #ffffff; }
+QSlider::groove:horizontal { height: 4px; background: #2a2a2e; border-radius: 2px; border: none; }
+QSlider::handle:horizontal { background: #efeff1; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; border: none; }
+QSlider::handle:horizontal:hover { background: #ffffff; }
+QSlider::sub-page:horizontal { background: #9147ff; border-radius: 2px; }
+#videoFrame { background-color: #000000; border: none; }
+#videoContainer { background-color: #000000; border: none; }
+#infoBar { background-color: #121215; border: none; }
+#sectionLabel { color: #adadb8; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding: 0px; }
+#controlsBar { background-color: #18181b; border: none; }
+#modalCard { background-color: #18181b; border: 1px solid #2e2e34; border-radius: 10px; }
+#modalTitle { color: #efeff1; font-size: 15px; font-weight: 700; }
+#modalInput { background-color: #0e0e10; border: 1px solid #2a2a2e; border-radius: 6px; padding: 8px 12px; color: #efeff1; selection-background-color: #9147ff; }
+#modalInput:focus { border: 1px solid #9147ff; }
+QPushButton#modalCancelBtn { background-color: #1f1f23; color: #efeff1; border: none; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
+QPushButton#modalCancelBtn:hover { background-color: #2f2f35; }
+QPushButton#modalAddBtn { background-color: #9147ff; color: #ffffff; border: none; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
+QPushButton#modalAddBtn:hover { background-color: #772ce8; }
+QPushButton#modalCloseBtn { background: transparent; border: none; border-radius: 4px; }
+QPushButton#modalCloseBtn:hover { background-color: #2a2a2e; }
+)QSS");
+
+QIcon makeIcon(const QString &svg, int size = 20) {
+    QSvgRenderer renderer(svg.toUtf8());
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    renderer.render(&painter);
+    painter.end();
+    return QIcon(pixmap);
+}
+
+
 QString appDirectory() {
     return QCoreApplication::applicationDirPath();
 }
@@ -1137,7 +1230,7 @@ protected:
     void showEvent(QShowEvent *event) override {
         QMainWindow::showEvent(event);
         if (!mpvStarted_ && mpvPlayer_ && videoFrame_) {
-            mpvStarted_ = mpvPlayer_->start(appDirectory(), reinterpret_cast<quintptr>(videoFrame_->winId()), startupError_);
+            mpvStarted_ = mpvPlayer_->start(appDirectory(), static_cast<quintptr>(videoFrame_->winId()), startupError_);
             if (!mpvStarted_) {
                 const QString details = startupError_;
                 QTimer::singleShot(0, this, [this, details] {
