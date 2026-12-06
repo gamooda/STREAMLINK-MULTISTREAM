@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   publish:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '5b9c001f23865c6bb2538ad1b76daf07aad0e287'
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '617440429e64832151815ad58e76a60c88e9bc44'
     runs-on: ubuntu-latest
     steps:
       - name: Download Windows package artifact
