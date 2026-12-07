@@ -21,6 +21,9 @@ const CLASS_NAME: &[u16] = &[83,116,114,101,97,109,108,105,110,107,86,105,100,10
 
 #[cfg(windows)]
 unsafe extern "system" fn video_window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message == 0x0084 {
+        return -1;
+    }
     DefWindowProcW(hwnd, message, wparam, lparam)
 }
 

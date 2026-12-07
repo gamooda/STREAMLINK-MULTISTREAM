@@ -17,6 +17,8 @@ const svgPaths = {
   add: "<path d='M12 5v14M5 12h14'/>"
 };
 const icon = (path, className = "") => `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+let videoClickTimer = null;
+let videoBadgeTimer = null;
 const state = {
   channels: [],
   metadata: {},
@@ -376,11 +378,35 @@ async function startChannel(url, quality) {
     setPlaybackState({ state: "error", message: String(error) });
   }
 }
-async function togglePlayback() {
+function showVideoBadge(paused) {
+  const badge = $("#video-badge");
+  badge.innerHTML = icon(paused ? svgPaths.play : svgPaths.pause);
+  badge.hidden = false;
+  badge.classList.remove("animate");
+  void badge.offsetWidth;
+  badge.classList.add("animate");
+  clearTimeout(videoBadgeTimer);
+  videoBadgeTimer = setTimeout(() => {
+    badge.hidden = true;
+    badge.classList.remove("animate");
+  }, 760);
+}
+async function togglePlayback(showBadge = false) {
   if (state.playback !== "playing" && state.playback !== "paused") return;
   try {
     const paused = await invoke("toggle_pause");
     state.paused = paused;
+    if (showBadge) showVideoBadge(paused);
+  } catch (error) {
+    toast(String(error));
+  }
+}
+async function toggleFullscreen() {
+  try {
+    state.fullscreen = await invoke("window_toggle_fullscreen");
+    app.classList.toggle("fullscreen", state.fullscreen);
+    $("#fullscreen-button").title = state.fullscreen ? "Выйти из полного экрана" : "На весь экран";
+    requestAnimationFrame(syncVideoSurface);
   } catch (error) {
     toast(String(error));
   }
@@ -527,14 +553,19 @@ $("#nasral-toggle").addEventListener("click", async () => {
 $("#play-button").addEventListener("click", togglePlayback);
 $("#mute-button").addEventListener("click", toggleMute);
 $("#volume-slider").addEventListener("input", event => setVolume(event.target.value));
-$("#fullscreen-button").addEventListener("click", async () => {
-  try {
-    state.fullscreen = await invoke("window_toggle_fullscreen");
-    app.classList.toggle("fullscreen", state.fullscreen);
-    $("#fullscreen-button").title = state.fullscreen ? "Выйти из полного экрана" : "На весь экран";
-  } catch (error) {
-    toast(String(error));
-  }
+$("#fullscreen-button").addEventListener("click", toggleFullscreen);
+$("#video-surface").addEventListener("click", () => {
+  if (state.playback !== "playing" && state.playback !== "paused") return;
+  clearTimeout(videoClickTimer);
+  videoClickTimer = setTimeout(() => {
+    videoClickTimer = null;
+    togglePlayback(true);
+  }, 260);
+});
+$("#video-surface").addEventListener("dblclick", () => {
+  clearTimeout(videoClickTimer);
+  videoClickTimer = null;
+  if (state.playback === "playing" || state.playback === "paused") toggleFullscreen();
 });
 $("#minimize-button").addEventListener("click", () => invoke("window_minimize").catch(error => toast(String(error))));
 $("#maximize-button").addEventListener("click", async () => {
@@ -565,7 +596,7 @@ document.addEventListener("keydown", event => {
   else if (event.key === "Escape" && state.fullscreen) $("#fullscreen-button").click();
   if (event.code === "Space" && !event.target.matches("input, select, textarea") && $("#add-modal").hidden) {
     event.preventDefault();
-    togglePlayback();
+    togglePlayback(true);
   }
 });
 initialize().catch(error => toast(String(error)));
