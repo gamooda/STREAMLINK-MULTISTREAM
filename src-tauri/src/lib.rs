@@ -258,9 +258,18 @@ async fn fetch_kick(client: &Client, directory: &std::path::Path, install_direct
             .await
         {
             if let Ok(html) = response.text().await {
-                let pattern = Regex::new(r#"<meta\b(?=[^>]*(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image)["'])(?=[^>]*content\s*=\s*["']([^"']+)["'])[^>]*>"#).ok();
-                if let Some(capture) = pattern.and_then(|pattern| pattern.captures(&html)) {
-                    meta.avatar_url = capture.get(1).map(|value| value.as_str().replace("&amp;", "&")).unwrap_or_default();
+                if let Ok(tags) = Regex::new(r"(?is)<meta\\b[^>]*>") {
+                    if let Ok(content_pattern) = Regex::new(r#"(?is)content\\s*=\\s*["']([^"']+)["']"#) {
+                        for tag in tags.find_iter(&html) {
+                            let lowered = tag.as_str().to_lowercase();
+                            if lowered.contains("og:image") || lowered.contains("twitter:image") {
+                                if let Some(capture) = content_pattern.captures(tag.as_str()) {
+                                    meta.avatar_url = capture.get(1).map(|value| value.as_str().replace("&amp;", "&")).unwrap_or_default();
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
                 if meta.avatar_url.is_empty() {
                     let fallback = Regex::new(r#"(?i)(?:https?:)?//files\.kick\.com/images/user/[^\s"'<>\\]+"#).ok();
@@ -435,6 +444,9 @@ async fn start_stream(url: String, quality: String, state: State<'_, Arc<AppStat
         video.set_visible(false);
     }
     state.paused.store(false, Ordering::Release);
+    if let Some(mut player) = state.vlc.lock().unwrap_or_else(|error| error.into_inner()).as_mut() {
+        player.stop();
+    }
     let stream_url = streamlink::resolve(&state.install_directory, &url, &quality).await?;
     if state.session.load(Ordering::Acquire) != session {
         return Ok(());
