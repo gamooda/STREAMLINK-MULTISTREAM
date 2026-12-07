@@ -28,8 +28,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          archives: qtbase qtsvg qtdeclarative
-          modules: qtwebengine qtwebchannel qtpositioning
+          archives: qtbase qtsvg
           cache: true
 
       - name: Download VLC runtime
@@ -86,7 +85,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
           $exe = Join-Path $stage 'StreamlinkMultistream.exe'
           Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
-          & windeployqt --release --webenginewidgets $exe
+          & windeployqt --release $exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
           foreach ($runtime in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
             $runtimeFile = Get-ChildItem -Path $env:VCToolsRedistDir -Filter $runtime -File -Recurse | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
@@ -165,14 +164,6 @@ jobs:
           }
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
           if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
-          $webEngineProcess = Get-ChildItem -Path $stage -Filter 'QtWebEngineProcess.exe' -File -Recurse | Select-Object -First 1
-          if (-not $webEngineProcess) { throw 'QtWebEngineProcess.exe was not deployed' }
-          $webEngineResourceRoot = Join-Path $stage 'resources'
-          foreach ($resource in @('qtwebengine_resources.pak', 'qtwebengine_resources_100p.pak', 'qtwebengine_resources_200p.pak', 'icudtl.dat', 'v8_context_snapshot.bin')) {
-            if (-not (Test-Path (Join-Path $webEngineResourceRoot $resource))) { throw "Qt WebEngine resource is missing: resources/$resource" }
-          }
-          $webEngineLocales = Get-ChildItem -Path $stage -Directory -Filter 'qtwebengine_locales' -Recurse | Select-Object -First 1
-          if (-not $webEngineLocales) { throw 'Qt WebEngine locale resources were not deployed' }
           $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
           if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after package pruning: $streamlinkVersion" }
           Write-Host "Streamlink runtime check: $streamlinkVersion"
