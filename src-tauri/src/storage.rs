@@ -71,17 +71,26 @@ pub fn load_cached_avatar(directory: &Path, channel_url: &str, meta: &mut Channe
     }
     if let Ok(bytes) = fs::read(&image_path) {
         if !bytes.is_empty() {
-            meta.avatar_data = image_data_uri(&bytes, "image/png");
+            let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                "image/png"
+            } else if bytes.starts_with(b"\xff\xd8\xff") {
+                "image/jpeg"
+            } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(&b"WEBP"[..]) {
+                "image/webp"
+            } else if bytes.starts_with(b"GIF8") {
+                "image/gif"
+            } else {
+                "image/png"
+            };
+            meta.avatar_data = image_data_uri(&bytes, mime);
         }
-        let fresh = fs::metadata(image_path)
+        let fresh = fs::metadata(&image_path)
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
             .map(|age| SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().saturating_sub(age.as_secs()) < 21600)
             .unwrap_or(false);
-        if fresh && !meta.avatar_data.is_empty() {
-            meta.avatar_url = meta.avatar_url.clone();
-        }
+        meta.avatar_cache_fresh = fresh && !meta.avatar_data.is_empty();
     }
 }
 
