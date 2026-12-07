@@ -22,6 +22,7 @@ const state = {
   metadata: {},
   nasral: [],
   nasralLoading: {},
+  nasralQualities: JSON.parse(localStorage.getItem("nasral-qualities") || "{}"),
   nasralExpanded: false,
   collapsed: localStorage.getItem("sidebar-collapsed") === "1",
   currentUrl: "",
@@ -209,18 +210,20 @@ function renderNasralCard(streamer) {
     option.textContent = value;
     quality.append(option);
   }
-  const chosen = streamer.urls.map(url => state.channels.find(channel => channel.url === url)?.quality).find(Boolean) || "best";
+  const chosen = streamer.urls.map(url => state.channels.find(channel => channel.url === url)?.quality || state.nasralQualities[url]).find(Boolean) || "best";
   quality.value = chosen;
   quality.addEventListener("change", async event => {
     event.stopPropagation();
     for (const url of streamer.urls) {
+      state.nasralQualities[url] = quality.value;
       const channel = state.channels.find(item => item.url === url);
       if (channel) {
         channel.quality = quality.value;
         await invoke("set_channel_quality", { url, quality: quality.value }).catch(() => {});
-        if (state.currentUrl === url) startChannel(url, quality.value);
       }
+      if (state.currentUrl === url) startChannel(url, quality.value);
     }
+    localStorage.setItem("nasral-qualities", JSON.stringify(state.nasralQualities));
   });
   card.append(quality);
   const platforms = document.createElement("div");
