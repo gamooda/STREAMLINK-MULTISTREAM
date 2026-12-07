@@ -258,8 +258,8 @@ async fn fetch_kick(client: &Client, directory: &std::path::Path, install_direct
             .await
         {
             if let Ok(html) = response.text().await {
-                if let Ok(tags) = Regex::new(r"(?is)<meta\\b[^>]*>") {
-                    if let Ok(content_pattern) = Regex::new(r#"(?is)content\\s*=\\s*["']([^"']+)["']"#) {
+                if let Ok(tags) = Regex::new(r"(?is)<meta\b[^>]*>") {
+                    if let Ok(content_pattern) = Regex::new(r#"(?is)content\s*=\s*["']([^"']+)["']"#) {
                         for tag in tags.find_iter(&html) {
                             let lowered = tag.as_str().to_lowercase();
                             if lowered.contains("og:image") || lowered.contains("twitter:image") {
