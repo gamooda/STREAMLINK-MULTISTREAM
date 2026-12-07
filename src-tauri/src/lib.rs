@@ -596,6 +596,18 @@ fn window_start_dragging(window: WebviewWindow) -> Result<(), String> {
     window.start_dragging().map_err(|error| error.to_string())
 }
 
+pub fn run_vlc_smoke_test() -> Result<(), String> {
+    let directory = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .ok_or_else(|| "Не удалось определить каталог приложения.".to_string())?;
+    let vlc_directory = directory.join("resources").join("vlc");
+    let _player = VlcPlayer::create(&vlc_directory, std::ptr::null_mut(), 80)?;
+    let log_path = directory.join("streamlink-multistream.log");
+    std::fs::write(log_path, "VLC initialized successfully.\\n").map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 pub fn run() {
     let directory = data_directory();
     let state = Arc::new(AppState::new(directory));

@@ -2,195 +2,191 @@ name: Build Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, rust-tauri-v2]
   workflow_dispatch:
 
 permissions:
-  contents: read
-  actions: write
+  contents: write
+  actions: read
 
 jobs:
   build:
     runs-on: windows-2022
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configure MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          version: 6.8.3
-          host: windows
-          target: desktop
-          arch: win64_msvc2022_64
-          archives: qtbase qtsvg qtimageformats
-          cache: true
+          targets: x86_64-pc-windows-msvc
 
-      - name: Download VLC runtime
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Tauri CLI and packagers
+        shell: pwsh
+        run: |
+          npm install --global @tauri-apps/cli@2
+          choco install 7zip nsis -y --no-progress
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (Test-Path $nsis) { Add-Content -Path $env:GITHUB_PATH -Value $nsis }
+
+      - name: Prepare VLC runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'vlc-win64.7z'
-          $extract = Join-Path $env:RUNNER_TEMP 'vlc-package'
+          $archive = Join-Path $env:RUNNER_TEMP 'vlc.7z'
+          $extract = Join-Path $env:RUNNER_TEMP 'vlc'
           Invoke-WebRequest 'https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.24-win64.7z' -OutFile $archive
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne '1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f') { throw "VLC archive checksum mismatch: $hash" }
+          if ($hash -ne '1ed59c09152e78aff84663fa76efab26057716576db74332858810e5ef54ae1f') { throw "VLC checksum mismatch: $hash" }
           $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
-          if (-not (Test-Path $sevenZip)) {
-            $sevenZipCommand = Get-Command 7z.exe -ErrorAction SilentlyContinue
-            if ($sevenZipCommand) { $sevenZip = $sevenZipCommand.Source }
-          }
-          if (-not (Test-Path $sevenZip)) { throw '7-Zip extractor not found on runner' }
+          if (-not (Test-Path $sevenZip)) { $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source }
           & $sevenZip x $archive "-o$extract" -y | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'VLC archive extraction failed' }
-          $libvlc = Get-ChildItem -Path $extract -Filter 'libvlc.dll' -Recurse | Select-Object -First 1
-          if (-not $libvlc) { throw 'VLC runtime libvlc.dll not found' }
-          $vlcRoot = $libvlc.Directory.FullName
-          if (-not (Test-Path (Join-Path $vlcRoot 'libvlccore.dll'))) { throw 'VLC runtime libvlccore.dll not found beside libvlc.dll' }
-          if (-not (Test-Path (Join-Path $vlcRoot 'plugins'))) { throw 'VLC plugins directory not found beside libvlc.dll' }
-          "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Configure CMake
-        shell: pwsh
-        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
-
-      - name: Build Release
-        run: cmake --build build --config Release --parallel
-
-      - name: Download portable Streamlink
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'streamlink-portable.zip'
-          $extract = Join-Path $env:RUNNER_TEMP 'streamlink-portable'
-          Invoke-WebRequest 'https://github.com/streamlink/windows-builds/releases/download/8.6.3-1/streamlink-8.6.3-1-py315-x86_64.zip' -OutFile $archive
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne '3b1f1470d4b135080a8107ca2917379ca3ff5acadbcdc215568b79eea1450497') { throw "Streamlink archive checksum mismatch: $hash" }
-          Expand-Archive -Path $archive -DestinationPath $extract -Force
-          $streamlink = Get-ChildItem -Path $extract -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
-          if (-not $streamlink) { throw 'streamlink.exe not found in portable archive' }
-          "STREAMLINK_DIST=$extract" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Prepare portable package
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $stage = Join-Path $env:RUNNER_TEMP 'StreamlinkMultistream'
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
-          $exe = Join-Path $stage 'StreamlinkMultistream.exe'
-          Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
-          & windeployqt --release $exe
-          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
-          foreach ($runtime in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
-            $runtimeFile = Get-ChildItem -Path $env:VCToolsRedistDir -Filter $runtime -File -Recurse | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
-            if (-not $runtimeFile) { throw "MSVC runtime file not found: $runtime" }
-            Copy-Item $runtimeFile.FullName (Join-Path $stage $runtime) -Force
+          if ($LASTEXITCODE -ne 0) { throw 'VLC extraction failed' }
+          $dll = Get-ChildItem $extract -Filter libvlc.dll -Recurse | Select-Object -First 1
+          if (-not $dll) { throw 'libvlc.dll missing' }
+          $source = $dll.Directory.FullName
+          if (-not (Test-Path (Join-Path $source 'libvlccore.dll')) -or -not (Test-Path (Join-Path $source 'plugins'))) { throw 'VLC runtime incomplete' }
+          New-Item -ItemType Directory -Force runtime/vlc | Out-Null
+          Get-ChildItem $source -Filter '*.dll' -File | Copy-Item -Destination runtime/vlc -Force
+          Copy-Item (Join-Path $source 'plugins') runtime/vlc/plugins -Recurse -Force
+          foreach ($folder in @('lua','gui','mux','stream_out','services_discovery','visualization','spu','text_renderer','control','keystore','video_splitter','meta_engine')) {
+            $path = Join-Path runtime/vlc/plugins $folder
+            if (Test-Path $path) { Remove-Item $path -Recurse -Force }
           }
-          Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
-          $pluginsSource = Join-Path $env:VLC_DIST 'plugins'
-          $pluginsTarget = Join-Path $stage 'plugins'
-          if (-not (Test-Path $pluginsSource)) { throw 'VLC plugins source directory missing' }
-          Copy-Item $pluginsSource $pluginsTarget -Recurse -Force
-          foreach ($folder in @('lua', 'gui', 'mux', 'stream_out', 'services_discovery', 'visualization', 'spu', 'text_renderer', 'control', 'keystore', 'video_splitter', 'meta_engine')) {
-            $removePath = Join-Path $pluginsTarget $folder
-            if (Test-Path $removePath) { Remove-Item $removePath -Recurse -Force }
-          }
-          $pluginAllowLists = @{
-            access = @('libhttp_plugin.dll', 'libhttps_plugin.dll', 'libfilesystem_plugin.dll', 'libimem_plugin.dll')
-            codec = @('libavcodec_plugin.dll', 'libfaad_plugin.dll', 'libd3d11va_plugin.dll', 'libdxva2_plugin.dll', 'librawvideo_plugin.dll')
-            demux = @('libadaptive_plugin.dll', 'libts_plugin.dll', 'libmp4_plugin.dll', 'libdemuxdump_plugin.dll', 'libes_plugin.dll')
+          $allow = @{
+            access = @('libhttp_plugin.dll','libhttps_plugin.dll','libfilesystem_plugin.dll','libimem_plugin.dll')
+            codec = @('libavcodec_plugin.dll','libfaad_plugin.dll','libd3d11va_plugin.dll','libdxva2_plugin.dll','librawvideo_plugin.dll')
+            demux = @('libadaptive_plugin.dll','libts_plugin.dll','libmp4_plugin.dll','libdemuxdump_plugin.dll','libes_plugin.dll')
             misc = @('libgnutls_plugin.dll')
           }
-          foreach ($folder in $pluginAllowLists.Keys) {
-            $folderPath = Join-Path $pluginsTarget $folder
-            if (-not (Test-Path $folderPath)) { throw "Required VLC plugin folder is missing: $folder" }
-            Get-ChildItem -Path $folderPath -File -Filter '*.dll' | Where-Object { $_.Name -notin $pluginAllowLists[$folder] } | Remove-Item -Force
-            foreach ($requiredPlugin in $pluginAllowLists[$folder]) {
-              if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC plugin is missing: $requiredPlugin" }
-            }
+          foreach ($folder in $allow.Keys) {
+            $path = Join-Path runtime/vlc/plugins $folder
+            if (-not (Test-Path $path)) { throw "VLC plugin directory missing: $folder" }
+            Get-ChildItem $path -Filter '*.dll' -File | Where-Object { $_.Name -notin $allow[$folder] } | Remove-Item -Force
+            foreach ($file in $allow[$folder]) { if (-not (Test-Path (Join-Path $path $file))) { throw "VLC plugin missing: $folder/$file" } }
           }
-          $requiredPluginGroups = @{
-            stream_filter = @('libinflate_plugin.dll', 'libcache_read_plugin.dll', 'libprefetch_plugin.dll')
-            packetizer = @('libpacketizer_h264_plugin.dll', 'libpacketizer_hevc_plugin.dll', 'libpacketizer_mpeg4audio_plugin.dll', 'libpacketizer_copy_plugin.dll')
-            video_output = @('libdirect3d11_plugin.dll', 'libdirect3d9_plugin.dll', 'libdrawable_plugin.dll')
-            audio_output = @('libwasapi_plugin.dll', 'libdirectsound_plugin.dll', 'libmmdevice_plugin.dll')
+          $required = @{
+            stream_filter = @('libinflate_plugin.dll','libcache_read_plugin.dll','libprefetch_plugin.dll')
+            packetizer = @('libpacketizer_h264_plugin.dll','libpacketizer_hevc_plugin.dll','libpacketizer_mpeg4audio_plugin.dll','libpacketizer_copy_plugin.dll')
+            video_output = @('libdirect3d11_plugin.dll','libdirect3d9_plugin.dll','libdrawable_plugin.dll')
+            audio_output = @('libwasapi_plugin.dll','libdirectsound_plugin.dll','libmmdevice_plugin.dll')
           }
-          foreach ($folder in @('audio_mixer', 'audio_filter', 'video_chroma')) {
-            if (-not (Test-Path (Join-Path $pluginsTarget $folder))) { throw "Required VLC plugin folder is missing: $folder" }
-          }
-          foreach ($folder in $requiredPluginGroups.Keys) {
-            $folderPath = Join-Path $pluginsTarget $folder
-            if (-not (Test-Path $folderPath)) { throw "Required VLC plugin folder is missing: $folder" }
-            foreach ($requiredPlugin in $requiredPluginGroups[$folder]) {
-              if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC streaming plugin is missing: $folder/$requiredPlugin" }
-            }
-          }
-          if (-not (Test-Path (Join-Path $pluginsTarget 'demux/libadaptive_plugin.dll'))) { throw 'Required VLC HLS/DASH demux plugin is missing: demux/libadaptive_plugin.dll' }
-          if (-not (Test-Path (Join-Path $pluginsTarget 'stream_filter'))) { throw 'Required VLC stream_filter directory is missing' }
-          if (-not (Test-Path (Join-Path $pluginsTarget 'misc/libgnutls_plugin.dll'))) { throw 'Required VLC HTTPS plugin is missing: misc/libgnutls_plugin.dll' }
-          foreach ($fileName in @('axvlc.dll', 'dxcompiler.dll', 'dxil.dll')) {
-            $filePath = Join-Path $stage $fileName
-            if (Test-Path $filePath) { Remove-Item $filePath -Force }
-          }
-          foreach ($folderPath in @(
-            (Join-Path $pluginsTarget 'generic'),
-            (Join-Path $pluginsTarget 'networkinformation'),
-            (Join-Path $stage 'vlc')
-          )) {
-            if (Test-Path $folderPath) { Remove-Item $folderPath -Recurse -Force }
-          }
-          $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
-          if ($pluginCount -lt 15) { throw "Pruned VLC plugin package looks incomplete: $pluginCount DLLs" }
-          Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
-          $streamlinkRoot = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Directory | Select-Object -First 1
-          if (-not $streamlinkRoot) { throw 'Packaged Streamlink runtime directory missing' }
-          Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -in @('__pycache__', 'tests') } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
-          Get-ChildItem -Path $streamlinkRoot.FullName -File -Recurse | Where-Object { $_.Extension -eq '.pyc' -or $_.Name -match '^(pip|setuptools|wheel)' } | Remove-Item -Force
-          Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -match '^(pip|setuptools|wheel)(-|$)' } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
-          $streamlinkPackage = Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Filter 'streamlink' -Recurse | Where-Object { Test-Path (Join-Path $_.FullName 'plugins/__init__.py') } | Select-Object -First 1
-          if (-not $streamlinkPackage) { throw 'Streamlink Python package directory not found' }
-          $streamlinkPlugins = Join-Path $streamlinkPackage.FullName 'plugins'
-          Get-ChildItem -Path $streamlinkPlugins -File -Filter '*.py' | Where-Object {
-            $_.Name -notin @('__init__.py', 'twitch.py', 'kick.py', 'goodgame.py', 'vkvideolive.py') -and $_.Name -notmatch '^_[^.]'
-          } | Remove-Item -Force
-          foreach ($requiredModule in @('__init__.py', 'twitch.py', 'kick.py', 'goodgame.py', 'vkvideolive.py')) {
-            if (-not (Test-Path (Join-Path $streamlinkPlugins $requiredModule))) { throw "Required Streamlink plugin module is missing: $requiredModule" }
-          }
-          $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
-          if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
-          $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
-          if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after package pruning: $streamlinkVersion" }
-          Write-Host "Streamlink runtime check: $streamlinkVersion"
+          foreach ($folder in @('audio_mixer','audio_filter','video_chroma')) { if (-not (Test-Path (Join-Path runtime/vlc/plugins $folder))) { throw "VLC plugin directory missing: $folder" } }
+          foreach ($folder in $required.Keys) { foreach ($file in $required[$folder]) { if (-not (Test-Path (Join-Path (Join-Path runtime/vlc/plugins $folder) $file))) { throw "VLC plugin missing: $folder/$file" } } }
+          $count = (Get-ChildItem runtime/vlc/plugins -Filter '*.dll' -File -Recurse).Count
+          if ($count -lt 15) { throw "VLC plugin set incomplete: $count" }
+
+      - name: Prepare Streamlink runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'streamlink.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'streamlink'
+          Invoke-WebRequest 'https://github.com/streamlink/windows-builds/releases/download/8.6.3-1/streamlink-8.6.3-1-py315-x86_64.zip' -OutFile $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '3b1f1470d4b135080a8107ca2917379ca3ff5acadbcdc215568b79eea1450497') { throw "Streamlink checksum mismatch: $hash" }
+          Expand-Archive $archive $extract -Force
+          if (-not (Get-ChildItem $extract -Filter streamlink.exe -Recurse | Select-Object -First 1)) { throw 'streamlink.exe missing' }
+          New-Item -ItemType Directory -Force runtime/streamlink | Out-Null
+          Copy-Item (Join-Path $extract '*') runtime/streamlink -Recurse -Force
+          Get-ChildItem runtime/streamlink -Directory -Recurse | Where-Object { $_.Name -in @('__pycache__','tests') } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
+          Get-ChildItem runtime/streamlink -File -Recurse | Where-Object { $_.Extension -eq '.pyc' -or $_.Name -match '^(pip|setuptools|wheel)' } | Remove-Item -Force
+          Get-ChildItem runtime/streamlink -Directory -Recurse | Where-Object { $_.Name -match '^(pip|setuptools|wheel)(-|$)' } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
+          $exe = Get-ChildItem runtime/streamlink -Filter streamlink.exe -Recurse | Select-Object -First 1
+          $version = & $exe.FullName --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Streamlink startup failed: $version" }
+
+      - name: Build and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
+          $exe = 'src-tauri/target/release/streamlink-multistream-app.exe'
+          if (-not (Test-Path $exe)) { throw "Rust executable not found: $exe" }
+          Write-Host "Optimized Rust EXE size: $((Get-Item $exe).Length) bytes"
+          $portable = Join-Path $env:RUNNER_TEMP 'StreamlinkMultistream'
+          New-Item -ItemType Directory -Force (Join-Path $portable 'resources') | Out-Null
+          Copy-Item $exe (Join-Path $portable 'StreamlinkMultistream.exe')
+          Copy-Item runtime/vlc (Join-Path $portable 'resources/vlc') -Recurse -Force
+          Copy-Item runtime/streamlink (Join-Path $portable 'resources/streamlink') -Recurse -Force
           @'
           Streamlink Multistream portable package
 
           Run StreamlinkMultistream.exe.
-          VLC DLLs and plugins are included. Streamlink and its Python dependencies are in tools/streamlink.
-          channels.json is created beside the application after the first launch.
-          '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
-          $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
-          $smokeExitCode = $smokeProcess.ExitCode
-          if ($smokeExitCode -ne 0) { throw "VLC smoke test failed: $smokeExitCode" }
-          $startupLog = Join-Path $stage 'streamlink-multistream.log'
-          if (-not (Test-Path $startupLog)) { throw 'VLC smoke-test log was not created' }
-          $startupText = Get-Content $startupLog -Raw
-          if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
-          Write-Host $startupText
-          $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
-          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
-          "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append
+          VLC and Streamlink runtime files are included in resources.
+          '@ | Set-Content (Join-Path $portable 'README.txt') -Encoding UTF8
+          $smoke = Start-Process (Join-Path $portable 'StreamlinkMultistream.exe') -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) { throw "VLC smoke test failed: $($smoke.ExitCode)" }
+          $log = Get-Content (Join-Path $portable 'streamlink-multistream.log') -Raw
+          if ($log -notmatch 'VLC initialized successfully') { throw "VLC initialization failed: $log" }
+          $zip = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
+          Compress-Archive (Join-Path $portable '*') $zip -CompressionLevel Optimal -Force
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*setup.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          $setup = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows-Setup.exe'
+          Copy-Item $installer.FullName $setup
+          "PORTABLE_PACKAGE=$zip" | Out-File $env:GITHUB_ENV -Append
+          "INSTALLER_PACKAGE=$setup" | Out-File $env:GITHUB_ENV -Append
 
-      - name: Upload Windows package
+      - name: Upload Windows packages
         uses: actions/upload-artifact@v4
         with:
           name: Streamlink-Multistream-Windows
-          path: ${{ env.PACKAGE_PATH }}
+          path: |
+            ${{ env.PORTABLE_PACKAGE }}
+            ${{ env.INSTALLER_PACKAGE }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Streamlink-Multistream-Windows
+          path: release
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          current_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$current_sha" != "$TARGET_SHA" ]; then
+            echo "Skipping stale build."
+            exit 0
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f "sha=$TARGET_SHA" -F force=true >/dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/latest" -f "sha=$TARGET_SHA" >/dev/null
+          fi
+          cat > release-notes.md <<EOF
+          ## Latest Windows build
+
+          Commit: `$TARGET_SHA`
+
+          - Portable: `Streamlink-Multistream-Windows.zip`
+          - Installer: `Streamlink-Multistream-Windows-Setup.exe`
+
+          Extract the portable ZIP and run `StreamlinkMultistream.exe`, or run the NSIS installer.
+          EOF
+          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit latest --repo "$GITHUB_REPOSITORY" --title "Streamlink Multistream — Latest Build" --notes-file release-notes.md
+            gh release upload latest release/Streamlink-Multistream-Windows.zip release/Streamlink-Multistream-Windows-Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create latest release/Streamlink-Multistream-Windows.zip release/Streamlink-Multistream-Windows-Setup.exe --repo "$GITHUB_REPOSITORY" --title "Streamlink Multistream — Latest Build" --target "$TARGET_SHA" --notes-file release-notes.md
+          fi

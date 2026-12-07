@@ -6,3 +6,8 @@ build/
 *.suo
 .DS_Store
 Thumbs.db
+
+src-tauri/target/
+target/
+node_modules/
+runtime/

@@ -36,10 +36,10 @@
     "category": "Video",
     "shortDescription": "Twitch, Kick and multistream viewer",
     "longDescription": "A lightweight desktop stream viewer powered by Streamlink and VLC.",
-    "resources": [
-      "../runtime/vlc/**/*",
-      "../runtime/streamlink/**/*"
-    ]
+    "resources": {
+      "../runtime/vlc/": "vlc/",
+      "../runtime/streamlink/": "streamlink/"
+    }
   },
   "plugins": {}
 }
