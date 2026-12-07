@@ -6,4 +6,3 @@ build/
 *.suo
 .DS_Store
 Thumbs.db
-webdata/
