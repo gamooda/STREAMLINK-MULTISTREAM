@@ -88,149 +88,194 @@ function statusLabel(meta) {
   if (!meta.is_live) return "Оффлайн";
   return meta.category?.trim() || "В эфире";
 }
-function renderChannels() {
-  const list = $("#channel-list");
-  list.replaceChildren();
-  const ordered = [...state.channels].sort((a, b) => {
+function renderChannelCard(entry) {
+  const meta = state.metadata[entry.url] || {};
+  const card = document.createElement("div");
+  card.className = "channel-card" + (state.currentUrl === entry.url ? " active" : "");
+  card.dataset.url = entry.url;
+  card.title = `${entry.name}\n${statusLabel(meta)}`;
+  card.append(imageNode(meta, entry.name));
+  const copy = document.createElement("div");
+  copy.className = "channel-copy";
+  const name = document.createElement("div");
+  name.className = "channel-name" + (meta.status_known && !meta.is_live ? " offline" : "");
+  name.textContent = entry.name;
+  const category = document.createElement("div");
+  category.className = "channel-category";
+  category.textContent = statusLabel(meta);
+  copy.append(name, category);
+  card.append(copy);
+  const quality = document.createElement("select");
+  quality.className = "channel-quality";
+  quality.title = "Качество потока";
+  for (const value of qualities) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    quality.append(option);
+  }
+  quality.value = entry.quality || "best";
+  quality.addEventListener("change", async event => {
+    event.stopPropagation();
+    try {
+      await invoke("set_channel_quality", { url: entry.url, quality: quality.value });
+      entry.quality = quality.value;
+      if (state.currentUrl === entry.url) startChannel(entry.url, quality.value);
+    } catch (error) {
+      toast(String(error));
+    }
+  });
+  card.append(quality);
+  const remove = document.createElement("button");
+  remove.className = "channel-delete";
+  remove.title = "Удалить канал";
+  remove.innerHTML = icon(svgPaths.trash);
+  remove.addEventListener("click", async event => {
+    event.stopPropagation();
+    try {
+      await invoke("delete_channel", { url: entry.url });
+      state.channels = state.channels.filter(channel => channel.url !== entry.url);
+      delete state.metadata[entry.url];
+      if (state.currentUrl === entry.url) {
+        state.currentUrl = "";
+        await invoke("stop_stream").catch(() => {});
+        setPlaybackState({ state: "stopped" });
+        renderInfo();
+      }
+      renderChannels();
+    } catch (error) {
+      toast(String(error));
+    }
+  });
+  card.append(remove);
+  card.addEventListener("click", () => {
+    if (!meta.status_known || !meta.is_live) {
+      toast("Канал сейчас не в эфире.");
+      return;
+    }
+    startChannel(entry.url, entry.quality || "best");
+  });
+  return card;
+}
+function channelOrder() {
+  return [...state.channels].sort((a, b) => {
     const liveA = !!state.metadata[a.url]?.is_live;
     const liveB = !!state.metadata[b.url]?.is_live;
     return Number(liveB) - Number(liveA);
   });
-  for (const entry of ordered) {
-    const meta = state.metadata[entry.url] || {};
-    const card = document.createElement("div");
-    card.className = "channel-card" + (state.currentUrl === entry.url ? " active" : "");
-    card.dataset.url = entry.url;
-    card.title = `${entry.name}\n${statusLabel(meta)}`;
-    card.append(imageNode(meta, entry.name));
-    const copy = document.createElement("div");
-    copy.className = "channel-copy";
-    const name = document.createElement("div");
-    name.className = "channel-name" + (meta.status_known && !meta.is_live ? " offline" : "");
-    name.textContent = entry.name;
-    const category = document.createElement("div");
-    category.className = "channel-category";
-    category.textContent = statusLabel(meta);
-    copy.append(name, category);
-    card.append(copy);
-    const quality = document.createElement("select");
-    quality.className = "channel-quality";
-    quality.title = "Качество потока";
-    for (const value of qualities) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value;
-      quality.append(option);
-    }
-    quality.value = entry.quality || "best";
-    quality.addEventListener("change", async event => {
-      event.stopPropagation();
-      try {
-        await invoke("set_channel_quality", { url: entry.url, quality: quality.value });
-        entry.quality = quality.value;
-        if (state.currentUrl === entry.url) startChannel(entry.url, quality.value);
-      } catch (error) {
-        toast(String(error));
-      }
-    });
-    card.append(quality);
-    const remove = document.createElement("button");
-    remove.className = "channel-delete";
-    remove.title = "Удалить канал";
-    remove.innerHTML = icon(svgPaths.trash);
-    remove.addEventListener("click", async event => {
-      event.stopPropagation();
-      try {
-        await invoke("delete_channel", { url: entry.url });
-        state.channels = state.channels.filter(channel => channel.url !== entry.url);
-        delete state.metadata[entry.url];
-        if (state.currentUrl === entry.url) {
-          state.currentUrl = "";
-          await invoke("stop_stream").catch(() => {});
-          setPlaybackState({ state: "stopped" });
-          renderInfo();
-        }
-        renderChannels();
-      } catch (error) {
-        toast(String(error));
-      }
-    });
-    card.append(remove);
-    card.addEventListener("click", () => {
-      if (!meta.status_known || !meta.is_live) {
-        toast("Канал сейчас не в эфире.");
-        return;
-      }
-      startChannel(entry.url, entry.quality || "best");
-    });
-    list.append(card);
+}
+function renderChannels() {
+  const list = $("#channel-list");
+  list.replaceChildren();
+  for (const entry of channelOrder()) list.append(renderChannelCard(entry));
+}
+function updateChannelCard(url) {
+  const entry = state.channels.find(channel => channel.url === url);
+  const list = $("#channel-list");
+  if (!entry) return;
+  const current = [...list.children].find(node => node.dataset.url === url);
+  if (current) current.replaceWith(renderChannelCard(entry));
+  else list.append(renderChannelCard(entry));
+  const nodes = [...list.children];
+  const order = channelOrder().map(channel => channel.url);
+  nodes.sort((a, b) => order.indexOf(a.dataset.url) - order.indexOf(b.dataset.url));
+  for (const node of nodes) list.append(node);
+}
+function renderNasralCard(streamer) {
+  const card = document.createElement("div");
+  card.className = "nasral-person";
+  card.dataset.name = streamer.name;
+  const avatarWrap = document.createElement("div");
+  avatarWrap.className = "avatar-wrap";
+  let avatarMeta = {};
+  for (const url of streamer.urls) {
+    const candidate = state.metadata[url];
+    if (candidate?.avatar_data) { avatarMeta = candidate; break; }
   }
+  avatarWrap.append(imageNode(avatarMeta, streamer.name));
+  const spinner = document.createElement("div");
+  spinner.className = "round-spinner" + (streamer.urls.some(url => state.nasralLoading[url]) ? " active" : "");
+  avatarWrap.append(spinner);
+  card.append(avatarWrap);
+  const name = document.createElement("div");
+  name.className = "nasral-name" + (streamerLive(streamer) ? "" : " offline");
+  name.textContent = streamer.name;
+  card.append(name);
+  const quality = document.createElement("select");
+  quality.className = "nasral-quality";
+  for (const value of qualities) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    quality.append(option);
+  }
+  const chosen = streamer.urls.map(url => state.channels.find(channel => channel.url === url)?.quality).find(Boolean) || "best";
+  quality.value = chosen;
+  quality.addEventListener("change", async event => {
+    event.stopPropagation();
+    for (const url of streamer.urls) {
+      const channel = state.channels.find(item => item.url === url);
+      if (channel) {
+        channel.quality = quality.value;
+        await invoke("set_channel_quality", { url, quality: quality.value }).catch(() => {});
+        if (state.currentUrl === url) startChannel(url, quality.value);
+      }
+    }
+  });
+  card.append(quality);
+  const platforms = document.createElement("div");
+  platforms.className = "platforms";
+  for (const url of streamer.urls) {
+    const type = platformKind(url);
+    const meta = state.metadata[url] || {};
+    const live = !!meta.status_known && !!meta.is_live;
+    const enabled = live && type !== "wtv";
+    const button = document.createElement("button");
+    button.className = "platform-button" + (type === "goodgame" ? " goodgame" : "");
+    button.title = `${platformData[type].label}: ${live ? "эфир идёт" : "оффлайн или не поддерживается"}`;
+    button.innerHTML = platformSvg(url, live);
+    button.disabled = !enabled;
+    button.addEventListener("click", event => {
+      event.stopPropagation();
+      if (enabled) startChannel(url, quality.value);
+    });
+    platforms.append(button);
+  }
+  card.append(platforms);
+  return card;
+}
+function nasralOrder() {
+  return [...state.nasral].sort((a, b) => Number(streamerLive(b)) - Number(streamerLive(a)));
 }
 function renderNasral() {
   const list = $("#nasral-list");
-  const sorted = [...state.nasral].sort((a, b) => Number(streamerLive(b)) - Number(streamerLive(a)));
   list.replaceChildren();
-  for (const streamer of sorted) {
-    const card = document.createElement("div");
-    card.className = "nasral-person";
-    const avatarWrap = document.createElement("div");
-    avatarWrap.className = "avatar-wrap";
-    let avatarMeta = {};
-    for (const url of streamer.urls) {
-      const candidate = state.metadata[url];
-      if (candidate?.avatar_data) { avatarMeta = candidate; break; }
-    }
-    avatarWrap.append(imageNode(avatarMeta, streamer.name));
-    const spinner = document.createElement("div");
-    spinner.className = "round-spinner" + (streamer.urls.some(url => state.nasralLoading[url]) ? " active" : "");
-    avatarWrap.append(spinner);
-    card.append(avatarWrap);
-    const name = document.createElement("div");
-    name.className = "nasral-name" + (streamerLive(streamer) ? "" : " offline");
-    name.textContent = streamer.name;
-    card.append(name);
-    const quality = document.createElement("select");
-    quality.className = "nasral-quality";
-    for (const value of qualities) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value;
-      quality.append(option);
-    }
-    const chosen = streamer.urls.map(url => state.channels.find(channel => channel.url === url)?.quality).find(Boolean) || "best";
-    quality.value = chosen;
-    quality.addEventListener("change", async event => {
-      event.stopPropagation();
-      for (const url of streamer.urls) {
-        const channel = state.channels.find(item => item.url === url);
-        if (channel) {
-          channel.quality = quality.value;
-          await invoke("set_channel_quality", { url, quality: quality.value }).catch(() => {});
-        }
-      }
-    });
-    card.append(quality);
-    const platforms = document.createElement("div");
-    platforms.className = "platforms";
-    for (const url of streamer.urls) {
-      const type = platformKind(url);
-      const meta = state.metadata[url] || {};
-      const live = !!meta.status_known && !!meta.is_live;
-      const enabled = live && type !== "wtv";
-      const button = document.createElement("button");
-      button.className = "platform-button" + (type === "goodgame" ? " goodgame" : "");
-      button.title = `${platformData[type].label}: ${live ? "эфир идёт" : "оффлайн или не поддерживается"}`;
-      button.innerHTML = platformSvg(url, live);
-      button.disabled = !enabled;
-      button.addEventListener("click", event => {
-        event.stopPropagation();
-        if (enabled) startChannel(url, quality.value);
-      });
-      platforms.append(button);
-    }
-    card.append(platforms);
-    list.append(card);
-  }
+  for (const streamer of nasralOrder()) list.append(renderNasralCard(streamer));
+}
+function reorderNasralCards() {
+  const list = $("#nasral-list");
+  const order = nasralOrder().map(streamer => streamer.name);
+  const nodes = [...list.children];
+  nodes.sort((a, b) => order.indexOf(a.dataset.name) - order.indexOf(b.dataset.name));
+  for (const node of nodes) list.append(node);
+}
+function updateNasralCardForUrl(url) {
+  if (!state.nasralExpanded) return;
+  const streamer = state.nasral.find(item => item.urls.includes(url));
+  if (!streamer) return;
+  const list = $("#nasral-list");
+  const current = [...list.children].find(node => node.dataset.name === streamer.name);
+  if (current) current.replaceWith(renderNasralCard(streamer));
+  else list.append(renderNasralCard(streamer));
+  reorderNasralCards();
+}
+function updateNasralLoading(url) {
+  const streamer = state.nasral.find(item => item.urls.includes(url));
+  if (!streamer) return;
+  const card = [...$("#nasral-list").children].find(node => node.dataset.name === streamer.name);
+  if (!card) return;
+  const spinner = card.querySelector(".round-spinner");
+  if (spinner) spinner.classList.toggle("active", streamer.urls.some(item => state.nasralLoading[item]));
 }
 function streamerLive(streamer) {
   return streamer.urls.some(url => state.metadata[url]?.status_known && state.metadata[url]?.is_live);
@@ -424,8 +469,8 @@ async function initialize() {
 listen("channel-updated", event => {
   const { url, meta } = event.payload;
   state.metadata[url] = meta;
-  renderChannels();
-  if (state.nasralExpanded) renderNasral();
+  updateChannelCard(url);
+  updateNasralCardForUrl(url);
   if (state.currentUrl === url) renderInfo();
 });
 listen("channels-changed", async () => {
@@ -435,7 +480,7 @@ listen("channels-changed", async () => {
 });
 listen("nasral-loading", event => {
   state.nasralLoading[event.payload.url] = !!event.payload.loading;
-  renderNasral();
+  updateNasralLoading(event.payload.url);
 });
 listen("playback-state", event => setPlaybackState(event.payload));
 listen("app-error", event => toast(event.payload.message || "Ошибка приложения."));
