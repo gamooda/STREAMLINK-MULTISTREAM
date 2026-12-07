@@ -39,7 +39,10 @@
     "resources": {
       "../runtime/vlc/": "vlc/",
       "../runtime/streamlink/": "streamlink/"
-    }
+    },
+    "icon": [
+      "icons/icon.ico"
+    ]
   },
   "plugins": {}
 }
