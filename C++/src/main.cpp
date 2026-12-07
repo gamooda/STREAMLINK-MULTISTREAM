@@ -2078,6 +2078,11 @@ private:
 
         nasralCurrentUrl_ = url;
         nasralCurrentStreamer_ = streamer;
+        ChannelMeta pendingMeta = metadata_.value(url);
+        pendingMeta.name = parseChannelName(url);
+        pendingMeta.statusKnown = false;
+        pendingMeta.isLive = false;
+        metadata_.insert(url, pendingMeta);
         updateNasralLoadingIndicators();
         updateNasralCardForUrl(url);
 
