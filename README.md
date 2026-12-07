@@ -20,7 +20,7 @@ The GitHub Actions workflow builds a portable x64 package containing the applica
 
 Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to the executable. Twitch and Kick URLs can be added from the plus button.
 
-NASRAL event artwork is bundled into the executable. Twitch, Kick, VK Video Live and GoodGame event links open inside the app through Streamlink. W.TV is opened in the browser because it has no built-in Streamlink plugin.
+NASRAL event artwork is bundled into the executable. Platform indicators are enabled only after a live stream is detected; offline channels cannot be opened. Twitch, Kick, VK Video Live and GoodGame are checked with their platform metadata or Streamlink. W.TV remains disabled because Streamlink has no built-in plugin for it.
 
 ## Build requirements
 
