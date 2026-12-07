@@ -186,7 +186,8 @@ async fn fetch_twitch(client: &Client, directory: &std::path::Path, url: &str, m
     }
 
     if !meta.avatar_cache_fresh && !meta.avatar_url.is_empty() {
-        fetch_avatar(client, directory, url, &meta.avatar_url, false, &mut meta).await;
+        let avatar_url = meta.avatar_url.clone();
+        fetch_avatar(client, directory, url, &avatar_url, false, &mut meta).await;
     }
     meta
 }
@@ -285,7 +286,8 @@ async fn fetch_kick(client: &Client, directory: &std::path::Path, install_direct
         meta.avatar_url = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
     }
     if !meta.avatar_cache_fresh {
-        fetch_avatar(client, directory, url, &meta.avatar_url, true, &mut meta).await;
+        let avatar_url = meta.avatar_url.clone();
+        fetch_avatar(client, directory, url, &avatar_url, true, &mut meta).await;
     }
     if !meta.status_known {
         meta.status_known = true;

@@ -4,7 +4,7 @@ use std::ptr::null_mut;
 use tauri::WebviewWindow;
 
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
 #[cfg(windows)]
