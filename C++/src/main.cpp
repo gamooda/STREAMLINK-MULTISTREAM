@@ -45,6 +45,7 @@
 #include <QFontMetrics>
 #include <QPointer>
 #include <QUrl>
+#include <QDesktopServices>
 #include <QCloseEvent>
 #include <QShowEvent>
 #include <QMoveEvent>
@@ -432,6 +433,11 @@ struct ChannelEntry {
     QString name;
     QString url;
     QString quality = QStringLiteral("best");
+};
+
+struct NasralStreamer {
+    QString name;
+    QStringList urls;
 };
 
 class ElidedLabel : public QLabel {
@@ -1742,6 +1748,72 @@ private:
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write(QJsonDocument(array).toJson(QJsonDocument::Indented));
     }
 
+    const QVector<NasralStreamer> &nasralStreamers() const {
+        static const QVector<NasralStreamer> streamers = {
+            {QStringLiteral("melharucos"), {QStringLiteral("https://www.twitch.tv/melharucos"), QStringLiteral("https://w.tv/kuboeb")}},
+            {QStringLiteral("KarmikKoala"), {QStringLiteral("https://www.twitch.tv/karmikkoala")}},
+            {QStringLiteral("VJLinktopgamer"), {QStringLiteral("https://kick.com/vjlinktopgamer"), QStringLiteral("https://live.vkvideo.ru/vjlinklive")}},
+            {QStringLiteral("Lasqa"), {QStringLiteral("https://live.vkvideo.ru/lasqa"), QStringLiteral("https://www.twitch.tv/lasqa")}},
+            {QStringLiteral("Praden"), {QStringLiteral("https://www.twitch.tv/praden"), QStringLiteral("https://w.tv/praden")}},
+            {QStringLiteral("Maddyson"), {QStringLiteral("https://kick.com/maddyson"), QStringLiteral("https://w.tv/maddyson")}},
+            {QStringLiteral("Dunduk"), {QStringLiteral("https://www.twitch.tv/dunduk"), QStringLiteral("https://w.tv/dunduk")}},
+            {QStringLiteral("Arrowwoods"), {QStringLiteral("https://www.twitch.tv/arrowwoods"), QStringLiteral("https://goodgame.ru/Arrowwood/")}},
+            {QStringLiteral("ViktorZu"), {QStringLiteral("https://www.twitch.tv/viktorzu"), QStringLiteral("https://live.vkvideo.ru/viktorzu")}},
+            {QStringLiteral("Dawgonosik"), {QStringLiteral("https://www.twitch.tv/Dawgonosik"), QStringLiteral("https://w.tv/mishamedvedka")}},
+            {QStringLiteral("AlinaRinRin"), {QStringLiteral("https://www.twitch.tv/alinarinrin"), QStringLiteral("https://live.vkvideo.ru/alinarin")}},
+            {QStringLiteral("Charmy_Games"), {QStringLiteral("https://kick.com/charmy-games"), QStringLiteral("https://live.vkvideo.ru/charmygames")}},
+            {QStringLiteral("nenormova"), {QStringLiteral("https://www.twitch.tv/nenormova"), QStringLiteral("https://w.tv/nenormova")}},
+            {QStringLiteral("GladValakas"), {QStringLiteral("https://kick.com/gladvalakaspwnz")}},
+            {QStringLiteral("ozon689games3"), {QStringLiteral("https://kick.com/ozon689games3")}}
+        };
+        return streamers;
+    }
+
+    QString platformLabel(const QString &url) const {
+        const QString host = QUrl(url).host().toLower();
+        if (host.contains(QStringLiteral("twitch.tv"))) return QStringLiteral("TWITCH");
+        if (host.contains(QStringLiteral("kick.com"))) return QStringLiteral("KICK");
+        if (host.contains(QStringLiteral("live.vkvideo.ru")) || host.contains(QStringLiteral("live.vkplay.ru")) || host.contains(QStringLiteral("vkplay.live"))) return QStringLiteral("VK LIVE");
+        if (host.contains(QStringLiteral("goodgame.ru"))) return QStringLiteral("GOODGAME");
+        if (host == QStringLiteral("w.tv")) return QStringLiteral("W.TV");
+        return host.toUpper();
+    }
+
+    bool streamlinkSupports(const QString &url) const {
+        const QString host = QUrl(url).host().toLower();
+        return host.contains(QStringLiteral("twitch.tv"))
+            || host.contains(QStringLiteral("kick.com"))
+            || host.contains(QStringLiteral("live.vkvideo.ru"))
+            || host.contains(QStringLiteral("live.vkplay.ru"))
+            || host.contains(QStringLiteral("vkplay.live"))
+            || host.contains(QStringLiteral("goodgame.ru"));
+    }
+
+    bool nasralStreamerIsLive(const NasralStreamer &streamer) const {
+        for (const QString &url : streamer.urls) {
+            const ChannelMeta meta = metadata_.value(url);
+            if (meta.statusKnown && meta.isLive) return true;
+        }
+        return false;
+    }
+
+    void refreshNasralStatuses() {
+        for (const NasralStreamer &streamer : nasralStreamers()) {
+            for (const QString &url : streamer.urls) {
+                const QString host = QUrl(url).host().toLower();
+                if (host.contains(QStringLiteral("twitch.tv")) || host.contains(QStringLiteral("kick.com"))) requestMetadata(url);
+            }
+        }
+    }
+
+    void openNasralLink(const QString &url) {
+        if (streamlinkSupports(url)) {
+            startStream(url);
+            return;
+        }
+        QDesktopServices::openUrl(QUrl(url));
+    }
+
     void populateChannels() {
         while (channelLayout_->count() > 1) {
             QLayoutItem *item = channelLayout_->takeAt(0);
@@ -1749,6 +1821,75 @@ private:
             delete item;
         }
         channelCards_.clear();
+        auto *eventHeader = new QPushButton(channelContainer_);
+        eventHeader->setObjectName(QStringLiteral("nasralHeader"));
+        eventHeader->setCursor(Qt::PointingHandCursor);
+        eventHeader->setFocusPolicy(Qt::NoFocus);
+        eventHeader->setCheckable(true);
+        eventHeader->setChecked(nasralExpanded_);
+        const QPixmap eventImage(QStringLiteral(":/event-nasral.png"));
+        if (!eventImage.isNull()) eventHeader->setIcon(QIcon(eventImage.scaled(58, 46, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        eventHeader->setIconSize(QSize(58, 46));
+        if (sidebarCollapsed_) {
+            eventHeader->setText({});
+            eventHeader->setFixedHeight(46);
+            eventHeader->setIcon(QIcon(eventImage.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            eventHeader->setIconSize(QSize(34, 34));
+            eventHeader->setToolTip(QStringLiteral("NASRAL — игровой ивент"));
+        } else {
+            eventHeader->setText(QStringLiteral("NASRAL"));
+            eventHeader->setFixedHeight(64);
+            eventHeader->setToolTip(QStringLiteral("Игровой ивент NASRAL"));
+        }
+        eventHeader->setStyleSheet(QStringLiteral("QPushButton#nasralHeader { text-align: left; background: #242129; border: 1px solid #3b3347; border-radius: 7px; padding: 5px 9px; color: #efeff1; font-size: 13px; font-weight: 700; } QPushButton#nasralHeader:hover { background: #30283a; border-color: #9147ff; }"));
+        connect(eventHeader, &QPushButton::clicked, this, [this] {
+            nasralExpanded_ = !nasralExpanded_;
+            populateChannels();
+            if (nasralExpanded_) refreshNasralStatuses();
+        });
+        channelLayout_->insertWidget(channelLayout_->count() - 1, eventHeader);
+        if (nasralExpanded_ && !sidebarCollapsed_) {
+            QVector<NasralStreamer> eventStreamers = nasralStreamers();
+            std::stable_sort(eventStreamers.begin(), eventStreamers.end(), [this](const NasralStreamer &a, const NasralStreamer &b) {
+                return nasralStreamerIsLive(a) && !nasralStreamerIsLive(b);
+            });
+            for (const NasralStreamer &streamer : eventStreamers) {
+                auto *personCard = new QFrame(channelContainer_);
+                personCard->setObjectName(QStringLiteral("nasralPerson"));
+                personCard->setStyleSheet(QStringLiteral("QFrame#nasralPerson { background: #202024; border: 1px solid #303036; border-radius: 6px; }"));
+                auto *personLayout = new QVBoxLayout(personCard);
+                personLayout->setContentsMargins(8, 6, 8, 6);
+                personLayout->setSpacing(5);
+                auto *personHeader = new QHBoxLayout;
+                personHeader->setContentsMargins(0, 0, 0, 0);
+                personHeader->setSpacing(5);
+                auto *personName = new QLabel(streamer.name, personCard);
+                personName->setStyleSheet(QStringLiteral("background: transparent; color: #efeff1; font-size: 12px; font-weight: 600;"));
+                personHeader->addWidget(personName, 1);
+                if (nasralStreamerIsLive(streamer)) {
+                    auto *liveLabel = new QLabel(QStringLiteral("LIVE"), personCard);
+                    liveLabel->setStyleSheet(QStringLiteral("background: #173b29; color: #4ade80; border-radius: 4px; padding: 2px 5px; font-size: 9px; font-weight: 800;"));
+                    personHeader->addWidget(liveLabel);
+                }
+                personLayout->addLayout(personHeader);
+                auto *platformRow = new QHBoxLayout;
+                platformRow->setContentsMargins(0, 0, 0, 0);
+                platformRow->setSpacing(4);
+                for (const QString &url : streamer.urls) {
+                    auto *platformButton = new QPushButton(platformLabel(url), personCard);
+                    platformButton->setCursor(Qt::PointingHandCursor);
+                    platformButton->setFocusPolicy(Qt::NoFocus);
+                    platformButton->setFixedHeight(23);
+                    platformButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+                    platformButton->setToolTip(streamlinkSupports(url) ? QStringLiteral("Открыть поток внутри приложения") : QStringLiteral("Streamlink не поддерживает эту платформу — открыть в браузере"));
+                    platformButton->setStyleSheet(QStringLiteral("QPushButton { background: #292930; color: #c8c8d0; border: 1px solid #3a3a42; border-radius: 4px; padding: 2px 5px; font-size: 9px; font-weight: 700; } QPushButton:hover { background: #3a304c; border-color: #9147ff; color: #ffffff; }"));
+                    connect(platformButton, &QPushButton::clicked, this, [this, url] { openNasralLink(url); });
+                    platformRow->addWidget(platformButton);
+                }
+                personLayout->addLayout(platformRow);
+                channelLayout_->insertWidget(channelLayout_->count() - 1, personCard);
+            }
+        }
         for (const ChannelEntry &entry : channels_) {
             auto *card = new ChannelCard(entry, channelContainer_);
             connect(card, &ChannelCard::playRequested, this, [this](const QString &url) { startStream(url); });
@@ -1804,6 +1945,7 @@ private:
     void refreshAllChannelStatuses() {
         if (closing_) return;
         for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
+        if (nasralExpanded_) refreshNasralStatuses();
     }
 
     void addChannelFromUrl(QString raw) {
@@ -1843,6 +1985,7 @@ private:
         sidebarAnimation_->setStartValue(sidebar_->width());
         sidebarAnimation_->setEndValue(sidebarCollapsed_ ? 64 : 280);
         sidebarAnimation_->start();
+        populateChannels();
     }
 
     void applySidebarWidth(const QVariant &value) {
@@ -1939,9 +2082,10 @@ private:
     }
 
     void requestBytes(const QString &url, std::function<void(QByteArray)> callback) {
+        const bool kickImage = url.contains(QStringLiteral("files.kick.com/images/user/"), Qt::CaseInsensitive);
         QNetworkRequest request{QUrl(url)};
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
-        request.setRawHeader("Accept", "*/*");
+        request.setRawHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
         if (url.contains(QStringLiteral("files.kick.com"), Qt::CaseInsensitive)) {
             request.setRawHeader("Referer", "https://kick.com/");
             request.setRawHeader("Origin", "https://kick.com");
@@ -1949,11 +2093,30 @@ private:
         request.setTransferTimeout(10000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         QNetworkReply *reply = network_->get(request);
-        connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, kickImage, callback = std::move(callback)]() mutable {
             QByteArray bytes;
             if (reply->error() == QNetworkReply::NoError) bytes = reply->readAll();
             reply->deleteLater();
-            callback(bytes);
+            QPixmap testImage;
+            const bool validImage = !bytes.isEmpty() && testImage.loadFromData(bytes);
+            if (!kickImage || validImage) {
+                callback(bytes);
+                return;
+            }
+            const QString proxyUrl = QStringLiteral("https://images.weserv.nl/?url=%1&output=png")
+                .arg(QString::fromLatin1(QUrl::toPercentEncoding(url)));
+            QNetworkRequest proxyRequest{QUrl(proxyUrl)};
+            proxyRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
+            proxyRequest.setRawHeader("Accept", "image/png,image/*,*/*;q=0.8");
+            proxyRequest.setTransferTimeout(12000);
+            proxyRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+            QNetworkReply *proxyReply = network_->get(proxyRequest);
+            connect(proxyReply, &QNetworkReply::finished, this, [proxyReply, bytes, callback = std::move(callback)]() mutable {
+                QByteArray proxyBytes;
+                if (proxyReply->error() == QNetworkReply::NoError) proxyBytes = proxyReply->readAll();
+                proxyReply->deleteLater();
+                callback(proxyBytes.isEmpty() ? bytes : proxyBytes);
+            });
         });
     }
 
@@ -2015,15 +2178,44 @@ private:
         auto complete = [this, url, meta](const QByteArray &bytes) mutable {
             if (closing_) return;
             if (!bytes.isEmpty()) {
-                saveAvatarCache(url, meta, bytes);
-                meta.avatar32 = circularPixmap(bytes, 32);
-                meta.avatar36 = circularPixmap(bytes, 36);
-                meta.cachedAvatarUrl = meta.avatarUrl;
-                meta.avatarCacheFresh = true;
+                const QPixmap avatar32 = circularPixmap(bytes, 32);
+                const QPixmap avatar36 = circularPixmap(bytes, 36);
+                if (!avatar32.isNull() && !avatar36.isNull()) {
+                    saveAvatarCache(url, meta, bytes);
+                    meta.avatar32 = avatar32;
+                    meta.avatar36 = avatar36;
+                    meta.cachedAvatarUrl = meta.avatarUrl;
+                    meta.avatarCacheFresh = true;
+                }
             }
+            const bool oldStatusKnown = metadata_.contains(url) && metadata_.value(url).statusKnown;
+            const bool oldLive = metadata_.contains(url) && metadata_.value(url).isLive;
             metadata_.insert(url, meta);
             metadataInflight_.remove(url);
-            if (channelCards_.contains(url)) channelCards_.value(url)->applyMetadata(meta);
+            bool resorted = false;
+            if (meta.statusKnown) {
+                const bool configured = std::any_of(channels_.cbegin(), channels_.cend(), [&url](const ChannelEntry &entry) { return entry.url == url; });
+                if (configured) {
+                    QStringList before;
+                    for (const ChannelEntry &entry : channels_) before.append(entry.url);
+                    std::stable_sort(channels_.begin(), channels_.end(), [this](const ChannelEntry &a, const ChannelEntry &b) {
+                        const ChannelMeta left = metadata_.value(a.url);
+                        const ChannelMeta right = metadata_.value(b.url);
+                        return left.statusKnown && left.isLive && !(right.statusKnown && right.isLive);
+                    });
+                    QStringList after;
+                    for (const ChannelEntry &entry : channels_) after.append(entry.url);
+                    if (before != after) {
+                        saveChannels();
+                        resorted = true;
+                    }
+                }
+            }
+            if (resorted || (nasralExpanded_ && !oldStatusKnown && meta.statusKnown) || (nasralExpanded_ && oldLive != meta.isLive)) {
+                populateChannels();
+            } else if (channelCards_.contains(url)) {
+                channelCards_.value(url)->applyMetadata(meta);
+            }
             if (currentUrl_ == url) updateInfoBar();
         };
         const bool useCachedImage = meta.avatarCacheFresh && !meta.avatar32.isNull() && meta.avatarUrl == meta.cachedAvatarUrl;
@@ -2115,21 +2307,33 @@ private:
         QNetworkRequest request(pageUrl);
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
         request.setRawHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8");
-        request.setTransferTimeout(10000);
+        request.setRawHeader("Accept-Language", "en-US,en;q=0.9");
+        request.setRawHeader("Sec-Fetch-Dest", "document");
+        request.setRawHeader("Sec-Fetch-Mode", "navigate");
+        request.setRawHeader("Sec-Fetch-Site", "none");
+        request.setTransferTimeout(12000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         auto *reply = network_->get(request);
         connect(reply, &QNetworkReply::finished, this, [this, reply, url, meta]() mutable {
             if (closing_) { reply->deleteLater(); return; }
-            const QString html = QString::fromUtf8(reply->readAll());
+            QString html = QString::fromUtf8(reply->readAll());
             reply->deleteLater();
+            html.replace(QStringLiteral("\\/"), QStringLiteral("/"));
             if (meta.avatarUrl.isEmpty()) {
                 const QRegularExpression ogImage(
-                    QStringLiteral("<meta\\b(?=[^>]*(?:property|name)\\s*=\\s*[\"']og:image[\"'])(?=[^>]*content\\s*=\\s*[\"']([^\"']+)[\"'])[^>]*>"),
+                    QStringLiteral("<meta\\b(?=[^>]*(?:property|name)\\s*=\\s*[\"'](?:og:image(?::secure_url)?|twitter:image)[\"'])(?=[^>]*content\\s*=\\s*[\"']([^\"']+)[\"'])[^>]*>"),
                     QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption
                 );
                 const QRegularExpressionMatch match = ogImage.match(html);
                 if (match.hasMatch()) meta.avatarUrl = match.captured(1).trimmed().replace(QStringLiteral("&amp;"), QStringLiteral("&"));
             }
+            if (meta.avatarUrl.isEmpty()) {
+                const QRegularExpression kickImage(QStringLiteral("(?:https?:)?//files\\.kick\\.com/images/user/[^\\s\"'<>\\\\]+"), QRegularExpression::CaseInsensitiveOption);
+                const QRegularExpressionMatch match = kickImage.match(html);
+                if (match.hasMatch()) meta.avatarUrl = match.captured(0).trimmed();
+            }
+            if (meta.avatarUrl.startsWith(QStringLiteral("//"))) meta.avatarUrl.prepend(QStringLiteral("https:"));
+            meta.avatarUrl.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
             finishMetadata(url, meta);
         });
     }
@@ -2139,6 +2343,7 @@ private:
         QNetworkRequest request{QUrl(endpoint)};
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
         request.setRawHeader("Accept", "application/json");
+        request.setRawHeader("Accept-Language", "en-US,en;q=0.9");
         request.setRawHeader("Origin", "https://kick.com");
         request.setRawHeader("Referer", QUrl(QStringLiteral("https://kick.com/%1").arg(meta.name)).toEncoded());
         request.setTransferTimeout(10000);
@@ -2154,23 +2359,44 @@ private:
             }
             const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
             reply->deleteLater();
+            const QJsonObject channel = root.value(QStringLiteral("channel")).toObject();
+            const QJsonObject data = root.value(QStringLiteral("data")).toObject();
             QJsonObject user = root.value(QStringLiteral("user")).toObject();
-            if (user.isEmpty()) user = root.value(QStringLiteral("channel")).toObject().value(QStringLiteral("user")).toObject();
-            QString avatarUrl = user.value(QStringLiteral("profile_pic")).toString();
-            if (avatarUrl.isEmpty()) avatarUrl = user.value(QStringLiteral("profilepic")).toString();
-            if (avatarUrl.isEmpty()) avatarUrl = user.value(QStringLiteral("profile_pic_url")).toString();
-            if (avatarUrl.isEmpty()) avatarUrl = root.value(QStringLiteral("profile_pic")).toString();
-            if (avatarUrl.isEmpty()) avatarUrl = root.value(QStringLiteral("profile_pic_url")).toString();
+            if (user.isEmpty()) user = channel.value(QStringLiteral("user")).toObject();
+            if (user.isEmpty()) user = channel.value(QStringLiteral("broadcaster_user")).toObject();
+            if (user.isEmpty()) user = root.value(QStringLiteral("broadcaster_user")).toObject();
+            if (user.isEmpty()) user = data.value(QStringLiteral("user")).toObject();
+            auto extractAvatar = [](const QJsonObject &object) {
+                const QStringList keys = {
+                    QStringLiteral("profile_pic"), QStringLiteral("profilepic"), QStringLiteral("profile_pic_url"),
+                    QStringLiteral("profile_picture"), QStringLiteral("profilePicture"), QStringLiteral("avatar"),
+                    QStringLiteral("avatar_url")
+                };
+                for (const QString &key : keys) {
+                    const QString value = object.value(key).toString().trimmed();
+                    if (!value.isEmpty()) return value;
+                }
+                return QString();
+            };
+            QString avatarUrl = extractAvatar(user);
+            if (avatarUrl.isEmpty()) avatarUrl = extractAvatar(channel);
+            if (avatarUrl.isEmpty()) avatarUrl = extractAvatar(root);
+            if (avatarUrl.isEmpty()) avatarUrl = extractAvatar(data);
             if (!avatarUrl.isEmpty()) meta.avatarUrl = avatarUrl;
-            const QJsonObject live = root.value(QStringLiteral("livestream")).toObject();
-            if (root.contains(QStringLiteral("livestream")) || root.contains(QStringLiteral("user"))) {
+            if (meta.avatarUrl.startsWith(QStringLiteral("//"))) meta.avatarUrl.prepend(QStringLiteral("https:"));
+            QJsonObject live = root.value(QStringLiteral("livestream")).toObject();
+            if (live.isEmpty()) live = channel.value(QStringLiteral("livestream")).toObject();
+            if (live.isEmpty()) live = data.value(QStringLiteral("livestream")).toObject();
+            if (root.contains(QStringLiteral("livestream")) || root.contains(QStringLiteral("user")) || channel.contains(QStringLiteral("livestream")) || !user.isEmpty()) {
                 meta.statusKnown = true;
                 meta.isLive = !live.isEmpty();
                 meta.title = meta.isLive ? live.value(QStringLiteral("session_title")).toString() : QString();
+                if (meta.title.isEmpty() && meta.isLive) meta.title = live.value(QStringLiteral("title")).toString();
                 meta.category.clear();
                 if (meta.isLive) {
                     const QJsonArray categories = live.value(QStringLiteral("categories")).toArray();
                     if (!categories.isEmpty()) meta.category = categories.first().toObject().value(QStringLiteral("name")).toString();
+                    if (meta.category.isEmpty()) meta.category = live.value(QStringLiteral("category")).toObject().value(QStringLiteral("name")).toString();
                 }
             }
             if (meta.avatarUrl.isEmpty() && !fallback) {
@@ -2590,6 +2816,7 @@ private:
     bool closing_ = false;
     bool sidebarCollapsed_ = false;
     bool modalOpen_ = false;
+    bool nasralExpanded_ = false;
 
     TitleBar *titleBar_ = nullptr;
     QWidget *sidebar_ = nullptr;
