@@ -2012,12 +2012,86 @@ private:
         return QStringLiteral("best");
     }
 
+    void applyStreamlinkStatus(const QString &url, bool live) {
+        if (closing_) return;
+        ChannelMeta meta = metadata_.value(url);
+        meta.name = parseChannelName(url);
+        meta.statusKnown = true;
+        meta.isLive = live;
+        if (!live) {
+            meta.title.clear();
+            meta.category.clear();
+        }
+        metadata_.insert(url, meta);
+        bool resorted = false;
+        const bool configured = std::any_of(channels_.cbegin(), channels_.cend(), [&url](const ChannelEntry &entry) { return entry.url == url; });
+        if (configured) {
+            QStringList before;
+            for (const ChannelEntry &entry : channels_) before.append(entry.url);
+            std::stable_sort(channels_.begin(), channels_.end(), [this](const ChannelEntry &a, const ChannelEntry &b) {
+                const ChannelMeta left = metadata_.value(a.url);
+                const ChannelMeta right = metadata_.value(b.url);
+                return left.statusKnown && left.isLive && !(right.statusKnown && right.isLive);
+            });
+            QStringList after;
+            for (const ChannelEntry &entry : channels_) after.append(entry.url);
+            if (before != after) {
+                saveChannels();
+                resorted = true;
+            }
+        }
+        if (resorted || (nasralExpanded_ && isNasralUrl(url))) {
+            populateChannels();
+        } else if (channelCards_.contains(url)) {
+            channelCards_.value(url)->applyMetadata(meta);
+        }
+        if (currentUrl_ == url) updateInfoBar();
+    }
+
+    void requestStreamlinkStatus(const QString &url) {
+        if (closing_ || !streamlinkSupports(url) || nasralStatusProcesses_.contains(url)) return;
+        const QString executable = findStreamlinkExecutable();
+        if (executable.isEmpty()) {
+            applyStreamlinkStatus(url, false);
+            return;
+        }
+        auto *process = new QProcess(this);
+        nasralStatusProcesses_.insert(url, process);
+        process->setProgram(executable);
+        process->setArguments({QStringLiteral("--json"), QStringLiteral("--loglevel"), QStringLiteral("none"), url});
+        process->setProcessChannelMode(QProcess::SeparateChannels);
+        auto complete = [this, url, process](bool live) {
+            if (nasralStatusProcesses_.value(url) != process) return;
+            nasralStatusProcesses_.remove(url);
+            process->deleteLater();
+            applyStreamlinkStatus(url, live);
+        };
+        connect(process, &QProcess::finished, this, [process, complete](int exitCode, QProcess::ExitStatus exitStatus) {
+            const QJsonDocument document = QJsonDocument::fromJson(process->readAllStandardOutput());
+            const QJsonObject streams = document.object().value(QStringLiteral("streams")).toObject();
+            const bool live = exitCode == 0 && exitStatus == QProcess::NormalExit && !streams.isEmpty();
+            complete(live);
+        });
+        connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) complete(false);
+        });
+        QTimer::singleShot(18000, this, [this, url, process] {
+            if (nasralStatusProcesses_.value(url) == process && process->state() != QProcess::NotRunning) process->kill();
+        });
+        process->start();
+    }
+
     void refreshAllChannelStatuses() {
         if (closing_) return;
         for (const ChannelEntry &entry : channels_) {
             requestMetadata(entry.url);
             if (entry.url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive) && (!metadata_.contains(entry.url) || !metadata_.value(entry.url).statusKnown)) requestStreamlinkStatus(entry.url);
         }
+        if (nasralExpanded_) refreshNasralStatuses();
+    }
+    void refreshAllChannelStatuses() {
+        if (closing_) return;
+        for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
         if (nasralExpanded_) refreshNasralStatuses();
     }
 
@@ -2265,6 +2339,9 @@ private:
             const bool oldLive = metadata_.contains(url) && metadata_.value(url).isLive;
             metadata_.insert(url, meta);
             metadataInflight_.remove(url);
+            if (url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive) && !meta.statusKnown) {
+                QTimer::singleShot(0, this, [this, url] { requestStreamlinkStatus(url); });
+            }
             bool resorted = false;
             if (meta.statusKnown) {
                 const bool configured = std::any_of(channels_.cbegin(), channels_.cend(), [&url](const ChannelEntry &entry) { return entry.url == url; });
@@ -2284,7 +2361,7 @@ private:
                     }
                 }
             }
-            if (resorted || (nasralExpanded_ && !oldStatusKnown && meta.statusKnown) || (nasralExpanded_ && oldLive != meta.isLive)) {
+            if (resorted || (nasralExpanded_ && isNasralUrl(url)) || (nasralExpanded_ && !oldStatusKnown && meta.statusKnown) || (nasralExpanded_ && oldLive != meta.isLive)) {
                 populateChannels();
             } else if (channelCards_.contains(url)) {
                 channelCards_.value(url)->applyMetadata(meta);
@@ -2334,6 +2411,7 @@ private:
             });
             return;
         }
+        meta.statusKnown = true;
         finishMetadata(url, meta);
     }
 
@@ -2495,14 +2573,20 @@ private:
         });
     }
 
-    void startStream(const QString &url) {
+    void startStream(const QString &url, const QString &qualityOverride = QString()) {
         if (closing_ || url.isEmpty()) return;
+        const ChannelMeta streamStatus = metadata_.value(url);
+        if (!streamStatus.statusKnown || !streamStatus.isLive) {
+            if (url.contains(QStringLiteral("twitch.tv"), Qt::CaseInsensitive) || url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)) requestMetadata(url);
+            else requestStreamlinkStatus(url);
+            return;
+        }
         if (modalOpen_) closeAddModal();
         ++sessionId_;
         const int session = sessionId_;
         sessionToken_->store(session, std::memory_order_release);
         currentUrl_ = url;
-        currentQuality_ = qualityForUrl(url);
+        currentQuality_ = qualityOverride.trimmed().isEmpty() ? qualityForUrl(url) : qualityOverride.trimmed();
         playbackStarted_ = false;
         loading_ = true;
         paused_ = false;
