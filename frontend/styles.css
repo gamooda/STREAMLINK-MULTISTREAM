@@ -109,7 +109,8 @@ svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width:
 #info-name { color: #efeff1; font-size: 12px; font-weight: 600; }
 .info-separator { color: var(--muted); font-size: 12px; }
 .info-category { color: var(--purple); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.control-bar { height: 52px; flex: 0 0 52px; display: flex; align-items: center; gap: 10px; padding: 6px 16px; background: var(--panel); }
+ .control-bar { height: 52px; flex: 0 0 52px; display: none; align-items: center; gap: 10px; padding: 6px 16px; background: var(--panel); }
+ .control-bar.visible { display: flex; }
 .control-group { display: flex; align-items: center; gap: 10px; }
 .control-button { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 6px; background: var(--panel-2); color: #efeff1; padding: 9px; cursor: pointer; }
 .control-button:hover:enabled { background: #2f2f35; }
@@ -157,3 +158,8 @@ svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width:
 .app-shell.sidebar-collapsed .nasral-name, .app-shell.sidebar-collapsed .nasral-quality, .app-shell.sidebar-collapsed .platforms { display: none !important; }
 .app-shell.sidebar-collapsed .channel-card { height: 44px; min-height: 44px; justify-content: center; padding: 4px; }
 .app-shell.sidebar-collapsed .channel-copy, .app-shell.sidebar-collapsed .channel-quality, .app-shell.sidebar-collapsed .channel-delete { display: none !important; }
+
+.app-shell.fullscreen .titlebar,
+.app-shell.fullscreen .sidebar,
+.app-shell.fullscreen .info-bar { display: none !important; }
+.app-shell.fullscreen .main-area { width: 100%; }

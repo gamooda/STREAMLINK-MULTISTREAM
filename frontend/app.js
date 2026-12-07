@@ -128,6 +128,7 @@ function renderChannels() {
       try {
         await invoke("set_channel_quality", { url: entry.url, quality: quality.value });
         entry.quality = quality.value;
+        if (state.currentUrl === entry.url) startChannel(entry.url, quality.value);
       } catch (error) {
         toast(String(error));
       }
@@ -143,6 +144,12 @@ function renderChannels() {
         await invoke("delete_channel", { url: entry.url });
         state.channels = state.channels.filter(channel => channel.url !== entry.url);
         delete state.metadata[entry.url];
+        if (state.currentUrl === entry.url) {
+          state.currentUrl = "";
+          await invoke("stop_stream").catch(() => {});
+          setPlaybackState({ state: "stopped" });
+          renderInfo();
+        }
         renderChannels();
       } catch (error) {
         toast(String(error));
@@ -248,6 +255,7 @@ function renderInfo() {
 function setPlaybackState(payload) {
   state.playback = payload.state;
   if (payload.state === "playing") {
+    $("#control-bar").classList.add("visible");
     $("#video-message").classList.add("playing");
     $("#video-message").hidden = false;
     $("#control-status").textContent = "В ЭФИРЕ";
@@ -259,6 +267,7 @@ function setPlaybackState(payload) {
     $("#play-button").title = "Пауза";
     state.paused = false;
   } else if (payload.state === "paused") {
+    $("#control-bar").classList.add("visible");
     $("#video-message").classList.add("playing");
     $("#control-status").textContent = "ПАУЗА";
     $("#play-button").disabled = false;
@@ -266,6 +275,7 @@ function setPlaybackState(payload) {
     $("#play-button").title = "Продолжить";
     state.paused = true;
   } else if (payload.state === "loading") {
+    $("#control-bar").classList.remove("visible");
     $("#video-message").classList.remove("playing");
     $("#video-message").hidden = false;
     $("#video-spinner").hidden = false;
@@ -274,6 +284,7 @@ function setPlaybackState(payload) {
     $("#control-status").textContent = "ЗАГРУЗКА";
     disableControls(true);
   } else if (payload.state === "error") {
+    $("#control-bar").classList.remove("visible");
     $("#video-message").classList.remove("playing");
     $("#video-message").hidden = false;
     $("#video-spinner").hidden = true;
@@ -283,6 +294,7 @@ function setPlaybackState(payload) {
     disableControls(true);
     invoke("set_video_visible", { visible: false }).catch(() => {});
   } else {
+    $("#control-bar").classList.remove("visible");
     $("#video-message").classList.remove("playing");
     $("#video-message").hidden = false;
     $("#video-spinner").hidden = true;
@@ -404,7 +416,10 @@ async function initialize() {
   await syncVideoSurface();
   new ResizeObserver(() => syncVideoSurface()).observe($("#video-surface"));
   window.addEventListener("resize", syncVideoSurface);
-  setInterval(() => invoke("refresh_channels").catch(() => {}), 30000);
+  setInterval(() => {
+    invoke("refresh_channels").catch(() => {});
+    if (state.nasralExpanded) invoke("refresh_nasral").catch(() => {});
+  }, 30000);
 }
 listen("channel-updated", event => {
   const { url, meta } = event.payload;
@@ -467,6 +482,7 @@ $("#volume-slider").addEventListener("input", event => setVolume(event.target.va
 $("#fullscreen-button").addEventListener("click", async () => {
   try {
     state.fullscreen = await invoke("window_toggle_fullscreen");
+    app.classList.toggle("fullscreen", state.fullscreen);
     $("#fullscreen-button").title = state.fullscreen ? "Выйти из полного экрана" : "На весь экран";
   } catch (error) {
     toast(String(error));
@@ -498,6 +514,7 @@ $("#titlebar").addEventListener("dblclick", event => {
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !$("#add-modal").hidden) setModal(false);
+  else if (event.key === "Escape" && state.fullscreen) $("#fullscreen-button").click();
   if (event.code === "Space" && !event.target.matches("input, select, textarea") && $("#add-modal").hidden) {
     event.preventDefault();
     togglePlayback();
