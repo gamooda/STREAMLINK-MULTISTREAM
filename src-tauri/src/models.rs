@@ -54,7 +54,7 @@ pub fn parse_channel_name(raw: &str) -> String {
         value
     };
     let normalized = normalized.strip_prefix("www.").unwrap_or(normalized);
-    let path = normalized.split(['?', '#']).next().unwrap_or(normalized);
+    let path = normalized.split(|character| character == '?' || character == '#').next().unwrap_or(normalized);
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     if segments.len() > 1 {
         segments[1].to_lowercase()
