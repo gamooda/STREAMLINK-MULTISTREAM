@@ -34,6 +34,7 @@
 #include <QCloseEvent>
 #include <QResizeEvent>
 #include <QProcess>
+#include <QQueue>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -523,9 +524,50 @@ private:
     bool hovered_ = false;
 };
 
+class RoundSpinner : public QWidget {
+    Q_OBJECT
+public:
+    explicit RoundSpinner(QWidget *parent = nullptr) : QWidget(parent) {
+        setFixedSize(14, 14);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        timer_ = new QTimer(this);
+        timer_->setInterval(45);
+        connect(timer_, &QTimer::timeout, this, [this] {
+            angle_ = (angle_ + 18) % 360;
+            update();
+        });
+        hide();
+    }
+    void setRunning(bool running) {
+        if (running) {
+            if (!isVisible()) show();
+            if (!timer_->isActive()) timer_->start();
+        } else {
+            timer_->stop();
+            hide();
+        }
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(70, 70, 78), 2));
+        painter.drawEllipse(QRectF(1, 1, 12, 12));
+        QPen pen(QColor(145, 71, 255), 2);
+        pen.setCapStyle(Qt::RoundCap);
+        painter.setPen(pen);
+        painter.drawArc(QRectF(1, 1, 12, 12), -angle_ * 16, 95 * 16);
+    }
+private:
+    QTimer *timer_ = nullptr;
+    int angle_ = 0;
+};
+
 struct NasralCardWidgets {
     HoverFrame *card = nullptr;
     QLabel *avatar = nullptr;
+    RoundSpinner *spinner = nullptr;
     ElidedLabel *name = nullptr;
     QComboBox *quality = nullptr;
     QHash<QString, QPushButton *> platformButtons;
@@ -1959,34 +2001,108 @@ private:
         if (!nasralHeader_) return;
         const QPixmap eventImage(QStringLiteral(":/event-nasral.png"));
         if (sidebarCollapsed_) {
-            nasralHeader_->setText({});
+            nasralHeader_->setText(QStringLiteral("N"));
             nasralHeader_->setFixedHeight(46);
-            nasralHeader_->setIcon(QIcon(eventImage.scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
-            nasralHeader_->setIconSize(QSize(34, 34));
+            nasralHeader_->setIcon(QIcon(eventImage.scaled(25, 30, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            nasralHeader_->setIconSize(QSize(25, 30));
+            nasralHeader_->setStyleSheet(QStringLiteral("QPushButton#nasralHeader { text-align: center; background: #242129; border: 1px solid #3b3347; border-radius: 7px; padding: 2px; color: #efeff1; font-size: 9px; font-weight: 800; } QPushButton#nasralHeader:hover { background: #30283a; border-color: #9147ff; }"));
             nasralHeader_->setToolTip(QStringLiteral("NASRAL — игровой ивент"));
-            if (nasralPanel_) nasralPanel_->hide();
         } else {
             nasralHeader_->setText(QStringLiteral("NASRAL"));
             nasralHeader_->setFixedHeight(64);
             nasralHeader_->setIcon(QIcon(eventImage.scaled(58, 46, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
             nasralHeader_->setIconSize(QSize(58, 46));
+            nasralHeader_->setStyleSheet(QStringLiteral("QPushButton#nasralHeader { text-align: left; background: #242129; border: 1px solid #3b3347; border-radius: 7px; padding: 5px 9px; color: #efeff1; font-size: 13px; font-weight: 700; } QPushButton#nasralHeader:hover { background: #30283a; border-color: #9147ff; }"));
             nasralHeader_->setToolTip(QStringLiteral("Игровой ивент NASRAL"));
-            if (nasralPanel_) nasralPanel_->setVisible(nasralExpanded_);
         }
+        if (nasralPanel_) nasralPanel_->setVisible(nasralExpanded_);
         if (channelContainer_) channelContainer_->updateGeometry();
     }
 
-    void refreshNasralStatuses() {
-        for (const NasralStreamer &streamer : nasralStreamers()) {
-            for (const QString &url : streamer.urls) {
-                const QString host = QUrl(url).host().toLower();
-                if (host.contains(QStringLiteral("twitch.tv")) || host.contains(QStringLiteral("kick.com"))) {
-                    requestMetadata(url);
-                } else if (streamlinkSupports(url)) {
-                    requestStreamlinkStatus(url);
-                }
-            }
+    void updateNasralLoadingIndicators() {
+        for (auto it = nasralCardWidgets_.begin(); it != nasralCardWidgets_.end(); ++it) {
+            if (it->spinner) it->spinner->setRunning(it.key() == nasralCurrentStreamer_ && nasralQueueRunning_);
         }
+    }
+
+    QString nasralStreamerForUrl(const QString &url) const {
+        for (const NasralStreamer &streamer : nasralStreamers()) {
+            if (streamer.urls.contains(url)) return streamer.name;
+        }
+        return {};
+    }
+
+    void refreshNasralStatuses() {
+        if (closing_ || nasralQueueRunning_) return;
+        nasralStatusQueue_.clear();
+        nasralPendingByStreamer_.clear();
+
+        for (const NasralStreamer &streamer : nasralStreamers()) {
+            int pending = 0;
+            for (const QString &url : streamer.urls) {
+                if (!streamlinkSupports(url)) continue;
+                nasralStatusQueue_.enqueue(url);
+                ++pending;
+                ChannelMeta cached = metadata_.value(url);
+                cached.name = parseChannelName(url);
+                loadCachedAvatar(url, cached);
+                if (!cached.avatar32.isNull()) metadata_.insert(url, cached);
+            }
+            if (pending > 0) nasralPendingByStreamer_.insert(streamer.name, pending);
+        }
+
+        nasralQueueRunning_ = !nasralStatusQueue_.isEmpty();
+        nasralCurrentUrl_.clear();
+        nasralCurrentStreamer_.clear();
+        populateNasral();
+        updateNasralLoadingIndicators();
+        if (nasralQueueRunning_) QTimer::singleShot(120, this, [this] { processNextNasralStatusCheck(); });
+    }
+
+    void processNextNasralStatusCheck() {
+        if (closing_ || !nasralQueueRunning_ || !nasralCurrentUrl_.isEmpty()) return;
+        if (nasralStatusQueue_.isEmpty()) {
+            nasralQueueRunning_ = false;
+            nasralCurrentStreamer_.clear();
+            updateNasralLoadingIndicators();
+            return;
+        }
+
+        const QString url = nasralStatusQueue_.dequeue();
+        const QString streamer = nasralStreamerForUrl(url);
+        if (streamer.isEmpty()) {
+            QTimer::singleShot(0, this, [this] { processNextNasralStatusCheck(); });
+            return;
+        }
+
+        nasralCurrentUrl_ = url;
+        nasralCurrentStreamer_ = streamer;
+        updateNasralLoadingIndicators();
+        updateNasralCardForUrl(url);
+
+        const QString host = QUrl(url).host().toLower();
+        if (host.contains(QStringLiteral("twitch.tv")) || host.contains(QStringLiteral("kick.com"))) {
+            requestMetadata(url);
+            QTimer::singleShot(22000, this, [this, url] {
+                if (nasralCurrentUrl_ != url || closing_) return;
+                metadataInflight_.remove(url);
+                applyStreamlinkStatus(url, false);
+            });
+        } else {
+            requestStreamlinkStatus(url);
+        }
+    }
+
+    void completeNasralStatusCheck(const QString &url) {
+        if (nasralCurrentUrl_ != url) return;
+        const QString streamer = nasralCurrentStreamer_;
+        nasralCurrentUrl_.clear();
+        nasralCurrentStreamer_.clear();
+        const int pending = nasralPendingByStreamer_.value(streamer, 0) - 1;
+        if (pending <= 0) nasralPendingByStreamer_.remove(streamer);
+        else nasralPendingByStreamer_.insert(streamer, pending);
+        updateNasralLoadingIndicators();
+        QTimer::singleShot(180, this, [this] { processNextNasralStatusCheck(); });
     }
 
     void createNasralCard(const NasralStreamer &streamer) {
@@ -2006,6 +2122,8 @@ private:
         widgets.avatar->setAlignment(Qt::AlignCenter);
         widgets.avatar->setAttribute(Qt::WA_TransparentForMouseEvents);
         personLayout->addWidget(widgets.avatar);
+        widgets.spinner = new RoundSpinner(widgets.avatar);
+        widgets.spinner->move(17, 17);
         personCard->watchWidget(widgets.avatar);
 
         widgets.name = new ElidedLabel(personCard);
@@ -2073,7 +2191,15 @@ private:
         auto it = nasralCardWidgets_.find(streamer.name);
         if (it == nasralCardWidgets_.end()) return;
         const bool anyLive = nasralStreamerIsLive(streamer);
+        const bool compact = sidebarCollapsed_;
+        const bool hovered = it->card->isHovered() && !compact;
         const QPixmap avatarPixmap = nasralAvatar(streamer);
+        it->card->setFixedHeight(compact ? 42 : 48);
+        if (auto *layout = qobject_cast<QHBoxLayout *>(it->card->layout())) {
+            layout->setContentsMargins(compact ? 3 : 7, 4, compact ? 3 : 6, 4);
+            layout->setAlignment(compact ? Qt::AlignCenter : Qt::AlignVCenter);
+        }
+        it->name->setVisible(!compact);
         it->avatar->setStyleSheet(QStringLiteral("background: #2a2a2e; border: 2px solid %1; border-radius: 16px; color: #c5c5ce; font-size: 12px; font-weight: 700;")
             .arg(anyLive ? QStringLiteral("#22c55e") : QStringLiteral("#414149")));
         if (!avatarPixmap.isNull()) {
@@ -2088,7 +2214,7 @@ private:
             .arg(anyLive ? QStringLiteral("#efeff1") : QStringLiteral("#92929d")));
         it->quality->setEnabled(anyLive);
         it->quality->setCursor(anyLive ? Qt::PointingHandCursor : Qt::ArrowCursor);
-        it->quality->setVisible(it->card->isHovered() && anyLive);
+        it->quality->setVisible(hovered && anyLive);
         for (const QString &url : streamer.urls) {
             QPushButton *button = it->platformButtons.value(url, nullptr);
             if (!button) continue;
@@ -2104,12 +2230,23 @@ private:
                 "QPushButton#nasralPlatform:enabled:hover { background: #294333; border-color: #4ade80; }"
                 "QPushButton#nasralPlatform:disabled { background: #1b1b20; border: 1px solid #36363d; }")
                 .arg(live ? QStringLiteral("#22c55e") : QStringLiteral("#36363d")));
-            button->setVisible(it->card->isHovered());
+            button->setVisible(hovered);
+        }
+        if (it->spinner) it->spinner->setRunning(streamer.name == nasralCurrentStreamer_ && nasralQueueRunning_);
+    }
+
+    void updateNasralCardForUrl(const QString &url) {
+        const QString name = nasralStreamerForUrl(url);
+        for (const NasralStreamer &streamer : nasralStreamers()) {
+            if (streamer.name == name) {
+                updateNasralCard(streamer);
+                return;
+            }
         }
     }
 
     void populateNasral() {
-        if (!nasralExpanded_ || sidebarCollapsed_) {
+        if (!nasralExpanded_) {
             nasralPanel_->hide();
             nasralPanel_->updateGeometry();
             channelContainer_->updateGeometry();
@@ -3173,6 +3310,11 @@ private:
     QHash<QString, QProcess *> nasralStatusProcesses_;
     QHash<QString, QString> nasralQualities_;
     QHash<QString, NasralCardWidgets> nasralCardWidgets_;
+    QQueue<QString> nasralStatusQueue_;
+    QHash<QString, int> nasralPendingByStreamer_;
+    QString nasralCurrentUrl_;
+    QString nasralCurrentStreamer_;
+    bool nasralQueueRunning_ = false;
     QStringList nasralCardOrder_;
 
     TitleBar *titleBar_ = nullptr;
