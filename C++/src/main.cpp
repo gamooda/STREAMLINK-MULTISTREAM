@@ -1399,7 +1399,7 @@ protected:
                 QTimer::singleShot(0, this, [this] {
                     if (!fullscreenRestorePending_) restoreToAvailableWorkArea();
                     updateOverlayGeometry();
-                    
+                    if (paused_ && playbackStarted_) showPauseBadge();
                     if (modalOpen_) {
                         syncModalGeometry();
                         if (!modal_->isVisible()) {
