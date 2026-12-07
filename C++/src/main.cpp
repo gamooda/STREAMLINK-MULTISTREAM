@@ -2177,9 +2177,10 @@ private:
             }
             if (!source) return;
             const bool anyLive = nasralStreamerIsLive(*source);
-            if (it->quality) it->quality->setVisible(hovered && anyLive);
+            const bool showControls = hovered && !sidebarCollapsed_;
+            if (it->quality) it->quality->setVisible(showControls && anyLive);
             for (auto button = it->platformButtons.begin(); button != it->platformButtons.end(); ++button) {
-                if (button.value()) button.value()->setVisible(hovered);
+                if (button.value()) button.value()->setVisible(showControls);
             }
         });
 
@@ -2382,6 +2383,7 @@ private:
         }
         if (nasralExpanded_ && isNasralUrl(url)) populateNasral();
         if (currentUrl_ == url) updateInfoBar();
+        completeNasralStatusCheck(url);
     }
 
     void requestStreamlinkStatus(const QString &url) {
@@ -2461,7 +2463,7 @@ private:
         sidebarAnimation_->setStartValue(sidebar_->width());
         sidebarAnimation_->setEndValue(sidebarCollapsed_ ? 64 : 280);
         sidebarAnimation_->start();
-        if (nasralExpanded_ && !sidebarCollapsed_) populateNasral();
+        if (nasralExpanded_) populateNasral();
         channelContainer_->updateGeometry();
     }
 
@@ -2695,6 +2697,7 @@ private:
                 channelCards_.value(url)->applyMetadata(meta);
             }
             if (nasralExpanded_ && isNasralUrl(url)) populateNasral();
+            if (meta.statusKnown) completeNasralStatusCheck(url);
             if (currentUrl_ == url) updateInfoBar();
         };
         auto completeWithKickFallback = [this, url, meta, complete](const QByteArray &bytes) mutable {
