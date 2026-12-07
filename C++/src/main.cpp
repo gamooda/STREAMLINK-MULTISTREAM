@@ -1,14 +1,6 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QMainWindow>
-#include <QWebEngineView>
-#include <QWebEngineProfile>
-#include <QWebEnginePage>
-#include <QWebEngineScript>
-#include <QWebEngineScriptCollection>
-#include <QWebEngineSettings>
-#include <QWebEngineCookieStore>
-#include <QNetworkCookie>
 #include <QWidget>
 #include <QFrame>
 #include <QLabel>
@@ -254,8 +246,6 @@ const QString SVG_PLAY = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg'
 const QString SVG_PAUSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M6 19h4V5H6v14zm8-14v14h4V5h-4z'/></svg>");
 const QString SVG_VOLUME = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'/></svg>");
 const QString SVG_MUTE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z'/></svg>");
-const QString SVG_CHAT = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1zm1 2v11.9L8.3 15H19V6H5zm3 2h8v2H8V8zm0 4h6v2H8v-2z'/></svg>");
-const QString SVG_USER = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.42 0-8 2.24-8 5v2h16v-2c0-2.76-3.58-5-8-5z'/></svg>");
 const QString SVG_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>");
 const QString SVG_EXIT_FULLSCREEN = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>");
 const QString SVG_CLOSE = QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/></svg>");
@@ -284,9 +274,6 @@ QPushButton#minBtn:hover, QPushButton#maxBtn:hover { background-color: #2a2a2e; 
 QPushButton#closeBtn2 { background: transparent; border: none; }
 QPushButton#closeBtn2:hover { background-color: #eb0400; }
 #titleText { color: #efeff1; font-size: 12px; font-weight: 600; }
-QPushButton#accountsBtn { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a2e; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 600; }
-QPushButton#accountsBtn:hover { background-color: #2f2f35; border-color: #3a3a40; }
-QPushButton#accountsBtn:pressed { background-color: #2b2240; border-color: #9147ff; }
 #sidebar { background-color: #18181b; border: none; }
 #channelContainer { background-color: #18181b; border: none; }
 QScrollArea { background-color: #18181b; border: none; }
@@ -692,16 +679,6 @@ public:
         title->setStyleSheet(QStringLiteral("background: transparent;"));
         layout->addWidget(title);
         layout->addStretch();
-        accountsButton_ = new QPushButton(QStringLiteral("Аккаунты"), this);
-        accountsButton_->setObjectName(QStringLiteral("accountsBtn"));
-        accountsButton_->setFixedSize(104, 27);
-        accountsButton_->setIcon(makeIcon(SVG_USER, 15));
-        accountsButton_->setIconSize(QSize(15, 15));
-        accountsButton_->setCursor(Qt::PointingHandCursor);
-        accountsButton_->setFocusPolicy(Qt::NoFocus);
-        connect(accountsButton_, &QPushButton::clicked, this, &TitleBar::accountsRequested);
-        layout->addWidget(accountsButton_);
-        layout->addSpacing(8);
         minButton_ = makeButton(SVG_MINIMIZE, QStringLiteral("minBtn"));
         maxButton_ = makeButton(SVG_MAXIMIZE, QStringLiteral("maxBtn"));
         closeButton_ = makeButton(SVG_CLOSE_SMALL, QStringLiteral("closeBtn2"));
@@ -715,8 +692,6 @@ public:
     void setMaximizedIcon(bool maximized) {
         maxButton_->setIcon(makeIcon(maximized ? SVG_RESTORE : SVG_MAXIMIZE, 12));
     }
-signals:
-    void accountsRequested();
 protected:
     void mousePressEvent(QMouseEvent *event) override {
         if (event->button() == Qt::LeftButton) {
@@ -761,7 +736,6 @@ private:
         return button;
     }
     QMainWindow *window_;
-    QPushButton *accountsButton_ = nullptr;
     QPushButton *minButton_ = nullptr;
     QPushButton *maxButton_ = nullptr;
     QPushButton *closeButton_ = nullptr;
@@ -1157,11 +1131,6 @@ public:
         libvlc_audio_set_volume(player_, qBound(0, volume, 100));
     }
 
-    void rebindVideoWindow(WId windowHandle) {
-        if (shuttingDown_ || !player_ || !windowHandle) return;
-        libvlc_media_player_set_hwnd(player_, reinterpret_cast<void *>(windowHandle));
-    }
-
     void shutdown() {
         if (shuttingDown_) return;
         shuttingDown_ = true;
@@ -1248,255 +1217,6 @@ private:
     bool shuttingDown_ = false;
 };
 
-class AccountsWebPage : public QWebEnginePage {
-    Q_OBJECT
-public:
-    explicit AccountsWebPage(QWebEngineProfile *profile, QWebEngineView *view, QObject *parent = nullptr)
-        : QWebEnginePage(profile, parent), view_(view) {}
-
-protected:
-    QWebEnginePage *createWindow(WebWindowType) override {
-        if (!view_) return nullptr;
-        auto *popupPage = new AccountsWebPage(profile(), view_, view_);
-        view_->setPage(popupPage);
-        return popupPage;
-    }
-
-private:
-    QPointer<QWebEngineView> view_;
-};
-
-class AccountsOverlay : public QWidget {
-    Q_OBJECT
-public:
-    using ClearSessionCallback = std::function<void(const QString &)>;
-    using ReloadChatCallback = std::function<void()>;
-
-    explicit AccountsOverlay(QWebEngineProfile *profile, QWidget *parent, ClearSessionCallback clearSession, ReloadChatCallback reloadChat)
-        : QWidget(parent), profile_(profile), clearSession_(std::move(clearSession)), reloadChat_(std::move(reloadChat)) {
-        setObjectName(QStringLiteral("accountsOverlay"));
-        setAttribute(Qt::WA_StyledBackground, true);
-        setAttribute(Qt::WA_NativeWindow, true);
-        setFocusPolicy(Qt::StrongFocus);
-        setStyleSheet(QStringLiteral(R"QSS(
-            QWidget#accountsOverlay { background-color: rgba(0, 0, 0, 170); }
-            QWidget#accountsCard { background-color: #18181B; border: 1px solid #2A2A32; border-radius: 12px; }
-            QLabel#accountsTitle { color: #efeff1; font-size: 14px; font-weight: 700; background: transparent; }
-            QLabel#accountsStatus { color: #adadb8; font-size: 11px; background: transparent; }
-            QPushButton#accountsTab { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a32; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 600; }
-            QPushButton#accountsTab:hover { background-color: #2f2f35; }
-            QPushButton#accountsTab:checked { background-color: #2b2240; border: 1px solid #9147ff; }
-            QPushButton#accountsLogout { background-color: #1f1f23; color: #efeff1; border: 1px solid #2a2a32; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 600; }
-            QPushButton#accountsLogout:hover { background-color: #3a2528; border-color: #8e343d; }
-            QPushButton#accountsClose { background: transparent; color: #adadb8; border: none; border-radius: 5px; font-size: 22px; }
-            QPushButton#accountsClose:hover { background-color: #eb0400; color: #ffffff; }
-            QWebEngineView#accountsWebView { background-color: #0e0e10; border: none; }
-        )QSS"));
-
-        auto *root = new QVBoxLayout(this);
-        root->setContentsMargins(0, 0, 0, 0);
-        root->setSpacing(0);
-        root->addStretch(1);
-
-        auto *centerRow = new QHBoxLayout;
-        centerRow->setContentsMargins(0, 0, 0, 0);
-        centerRow->addStretch(1);
-
-        card_ = new QWidget(this);
-        card_->setObjectName(QStringLiteral("accountsCard"));
-        card_->setAttribute(Qt::WA_StyledBackground, true);
-        card_->setFixedSize(460, 660);
-
-        auto *cardLayout = new QVBoxLayout(card_);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
-
-        auto *header = new QHBoxLayout;
-        header->setContentsMargins(2, 0, 0, 0);
-        header->setSpacing(0);
-
-        auto *title = new QLabel(QStringLiteral("Аккаунты"), card_);
-        title->setObjectName(QStringLiteral("accountsTitle"));
-        header->addWidget(title);
-        header->addStretch();
-
-        auto *closeButton = new QPushButton(QStringLiteral("×"), card_);
-        closeButton->setObjectName(QStringLiteral("accountsClose"));
-        closeButton->setFixedSize(30, 30);
-        closeButton->setCursor(Qt::PointingHandCursor);
-        closeButton->setFocusPolicy(Qt::NoFocus);
-        connect(closeButton, &QPushButton::clicked, this, &AccountsOverlay::closeRequested);
-        header->addWidget(closeButton);
-        cardLayout->addLayout(header);
-
-        auto *toolbar = new QHBoxLayout;
-        toolbar->setContentsMargins(0, 0, 0, 0);
-        toolbar->setSpacing(8);
-
-        twitchButton_ = new QPushButton(QStringLiteral("Twitch"), card_);
-        kickButton_ = new QPushButton(QStringLiteral("Kick"), card_);
-
-        for (QPushButton *button : {twitchButton_, kickButton_}) {
-            button->setObjectName(QStringLiteral("accountsTab"));
-            button->setCheckable(true);
-            button->setCursor(Qt::PointingHandCursor);
-            button->setFocusPolicy(Qt::NoFocus);
-            button->setFixedHeight(34);
-            button->setMinimumWidth(72);
-        }
-
-        connect(twitchButton_, &QPushButton::clicked, this, [this] { selectPlatform(QStringLiteral("twitch")); });
-        connect(kickButton_, &QPushButton::clicked, this, [this] { selectPlatform(QStringLiteral("kick")); });
-
-        toolbar->addWidget(twitchButton_);
-        toolbar->addWidget(kickButton_);
-        toolbar->addStretch();
-
-        logoutButton_ = new QPushButton(QStringLiteral("Выйти"), card_);
-        logoutButton_->setObjectName(QStringLiteral("accountsLogout"));
-        logoutButton_->setCursor(Qt::PointingHandCursor);
-        logoutButton_->setFocusPolicy(Qt::NoFocus);
-        logoutButton_->setFixedHeight(34);
-        connect(logoutButton_, &QPushButton::clicked, this, &AccountsOverlay::clearSelectedSession);
-        toolbar->addWidget(logoutButton_);
-        cardLayout->addLayout(toolbar);
-
-        view_ = new QWebEngineView(card_);
-        view_->setObjectName(QStringLiteral("accountsWebView"));
-        view_->setPage(new AccountsWebPage(profile_, view_, view_));
-        view_->page()->setBackgroundColor(QColor(14, 14, 16));
-        view_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
-        view_->page()->settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
-        view_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, true);
-        view_->setContextMenuPolicy(Qt::NoContextMenu);
-        view_->setMinimumSize(420, 480);
-        view_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        cardLayout->addWidget(view_, 1);
-
-        tokenRow_ = new QWidget(card_);
-        auto *tokenLayout = new QHBoxLayout(tokenRow_);
-        tokenLayout->setContentsMargins(0, 0, 0, 0);
-        tokenLayout->setSpacing(8);
-        tokenInput_ = new QLineEdit(tokenRow_);
-        tokenInput_->setPlaceholderText(QStringLiteral("Или вставьте auth-token из куки Twitch..."));
-        tokenInput_->setFixedHeight(32);
-        tokenInput_->setClearButtonEnabled(true);
-        tokenApplyButton_ = new QPushButton(QStringLiteral("Применить"), tokenRow_);
-        tokenApplyButton_->setObjectName(QStringLiteral("accountsTab"));
-        tokenApplyButton_->setFixedHeight(32);
-        tokenApplyButton_->setCursor(Qt::PointingHandCursor);
-        tokenApplyButton_->setFocusPolicy(Qt::NoFocus);
-        tokenLayout->addWidget(tokenInput_, 1);
-        tokenLayout->addWidget(tokenApplyButton_);
-        cardLayout->addWidget(tokenRow_);
-        connect(tokenApplyButton_, &QPushButton::clicked, this, &AccountsOverlay::applyTwitchToken);
-        connect(tokenInput_, &QLineEdit::returnPressed, this, &AccountsOverlay::applyTwitchToken);
-
-        status_ = new QLabel(QStringLiteral("Войдите в аккаунт. Сессия сохраняется между запусками приложения."), card_);
-        status_->setObjectName(QStringLiteral("accountsStatus"));
-        status_->setFixedHeight(18);
-        cardLayout->addWidget(status_);
-
-        centerRow->addWidget(card_);
-        centerRow->addStretch(1);
-        root->addLayout(centerRow);
-        root->addStretch(1);
-
-        selectPlatform(QStringLiteral("twitch"));
-    }
-
-    void raiseCard() {
-        if (card_) card_->raise();
-    }
-
-signals:
-    void closeRequested();
-
-protected:
-    void mousePressEvent(QMouseEvent *event) override {
-        if (event->button() == Qt::LeftButton && card_ && !card_->geometry().contains(event->pos())) {
-            emit closeRequested();
-            event->accept();
-            return;
-        }
-        QWidget::mousePressEvent(event);
-    }
-
-    void keyPressEvent(QKeyEvent *event) override {
-        if (event->key() == Qt::Key_Escape) {
-            emit closeRequested();
-            event->accept();
-            return;
-        }
-        QWidget::keyPressEvent(event);
-    }
-
-private:
-    QUrl platformUrl() const {
-        return platform_ == QStringLiteral("kick")
-            ? QUrl(QStringLiteral("https://kick.com/login"))
-            : QUrl(QStringLiteral("https://www.twitch.tv/login"));
-    }
-
-    void selectPlatform(const QString &platform) {
-        platform_ = platform;
-        twitchButton_->setChecked(platform_ == QStringLiteral("twitch"));
-        kickButton_->setChecked(platform_ == QStringLiteral("kick"));
-        tokenRow_->setVisible(platform_ == QStringLiteral("twitch"));
-        status_->setText(platform_ == QStringLiteral("twitch")
-            ? QStringLiteral("Войдите в Twitch. Поддерживается двухфакторная аутентификация.")
-            : QStringLiteral("Войдите в Kick. Сессия будет сохранена в профиле приложения."));
-        view_->setUrl(platformUrl());
-    }
-
-    void applyTwitchToken() {
-        QByteArray token = tokenInput_->text().trimmed().toUtf8();
-        if (token.startsWith("auth-token=")) token.remove(0, 11);
-        const qsizetype separator = token.indexOf(';');
-        if (separator >= 0) token = token.left(separator);
-        if (token.isEmpty() || !profile_) {
-            status_->setText(QStringLiteral("Введите auth-token Twitch."));
-            return;
-        }
-        QNetworkCookie cookie(QByteArrayLiteral("auth-token"), token);
-        cookie.setDomain(QStringLiteral(".twitch.tv"));
-        cookie.setPath(QStringLiteral("/"));
-        cookie.setSecure(true);
-        cookie.setHttpOnly(true);
-        cookie.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(365));
-        profile_->cookieStore()->setCookie(cookie, QUrl(QStringLiteral("https://www.twitch.tv")));
-        tokenInput_->clear();
-        status_->setText(QStringLiteral("Токен Twitch применён. Обновляю сессию."));
-        view_->setUrl(QUrl(QStringLiteral("https://www.twitch.tv")));
-        if (reloadChat_) reloadChat_();
-    }
-
-    void clearSelectedSession() {
-        view_->page()->runJavaScript(QStringLiteral("try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}"));
-        if (clearSession_) clearSession_(platform_);
-        status_->setText(platform_ == QStringLiteral("twitch")
-            ? QStringLiteral("Сессия Twitch очищена.")
-            : QStringLiteral("Сессия Kick очищена."));
-        const QUrl target = platformUrl();
-        QTimer::singleShot(450, this, [this, target] {
-            if (view_) view_->setUrl(target);
-        });
-    }
-
-    QWebEngineProfile *profile_ = nullptr;
-    ClearSessionCallback clearSession_;
-    ReloadChatCallback reloadChat_;
-    QWidget *card_ = nullptr;
-    QWebEngineView *view_ = nullptr;
-    QWidget *tokenRow_ = nullptr;
-    QLineEdit *tokenInput_ = nullptr;
-    QPushButton *tokenApplyButton_ = nullptr;
-    QPushButton *twitchButton_ = nullptr;
-    QPushButton *kickButton_ = nullptr;
-    QPushButton *logoutButton_ = nullptr;
-    QLabel *status_ = nullptr;
-    QString platform_ = QStringLiteral("twitch");
-};
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow() {
@@ -1507,10 +1227,8 @@ public:
         configPath_ = QDir(appDirectory()).filePath(QStringLiteral("channels.json"));
         channels_ = loadChannels();
         network_ = new QNetworkAccessManager(this);
-        initializeWebProfile();
         initializeVlc();
         buildUi();
-        connect(titleBar_, &TitleBar::accountsRequested, this, [this] { showAccountsDialog(); });
         setStyleSheet(APP_STYLE);
         populateChannels();
         overlay_ = new VideoOverlay(this);
@@ -1606,22 +1324,13 @@ protected:
     void resizeEvent(QResizeEvent *event) override {
         QMainWindow::resizeEvent(event);
         if (modalOpen_) syncModalGeometry();
-        if (accountsOverlay_ && centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
-        QTimer::singleShot(0, this, [this] {
-            updateOverlayGeometry();
-            syncBadgePosition();
-            if (accountsOverlay_ && centralWidget()) {
-                accountsOverlay_->setGeometry(centralWidget()->rect());
-                if (accountsOverlay_->isVisible()) accountsOverlay_->raise();
-            }
-        });
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
     }
     bool eventFilter(QObject *object, QEvent *event) override {
         const QEvent::Type type = event->type();
         if (type == QEvent::KeyPress) {
             auto *key = static_cast<QKeyEvent *>(event);
             if (key->key() == Qt::Key_Escape) {
-                if (accountsOverlay_ && accountsOverlay_->isVisible()) { closeAccountsDialog(); return true; }
                 if (modalOpen_) { closeAddModal(); return true; }
                 if (fullscreenMode_) { toggleFullscreen(); return true; }
             }
@@ -1653,10 +1362,7 @@ protected:
     }
     void showEvent(QShowEvent *event) override {
         QMainWindow::showEvent(event);
-        QTimer::singleShot(0, this, [this] {
-            updateOverlayGeometry();
-            if (accountsOverlay_ && centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
-        });
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
     }
     void closeEvent(QCloseEvent *event) override {
         closing_ = true;
@@ -1798,27 +1504,6 @@ private:
         }, Qt::QueuedConnection);
     }
 
-    void rebindVideoSurface() {
-        QTimer::singleShot(0, this, [this] {
-            if (closing_ || !videoFrame_ || !vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
-            const WId handle = videoFrame_->winId();
-            if (!handle) return;
-            QPointer<VlcWorker> worker(vlcWorker_);
-            QMetaObject::invokeMethod(vlcWorker_, [worker, handle] {
-                if (worker) worker->rebindVideoWindow(handle);
-            }, Qt::QueuedConnection);
-        });
-        QTimer::singleShot(120, this, [this] {
-            if (closing_ || !videoFrame_ || !vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
-            const WId handle = videoFrame_->winId();
-            if (!handle) return;
-            QPointer<VlcWorker> worker(vlcWorker_);
-            QMetaObject::invokeMethod(vlcWorker_, [worker, handle] {
-                if (worker) worker->rebindVideoWindow(handle);
-            }, Qt::QueuedConnection);
-        });
-    }
-
     void requestPlayerStop(int session) {
         if (!vlcWorker_ || !vlcThread_ || !vlcThread_->isRunning() || workerShutdownRequested_) return;
         QPointer<VlcWorker> worker(vlcWorker_);
@@ -1861,13 +1546,9 @@ private:
         auto *root = new QVBoxLayout(central);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
-        contentRoot_ = new QWidget(central);
-        auto *contentLayout = new QVBoxLayout(contentRoot_);
-        contentLayout->setContentsMargins(0, 0, 0, 0);
-        contentLayout->setSpacing(0);
-        titleBar_ = new TitleBar(contentRoot_, this);
-        contentLayout->addWidget(titleBar_);
-        auto *body = new QWidget(contentRoot_);
+        titleBar_ = new TitleBar(central, this);
+        root->addWidget(titleBar_);
+        auto *body = new QWidget(central);
         auto *bodyLayout = new QHBoxLayout(body);
         bodyLayout->setContentsMargins(0, 0, 0, 0);
         bodyLayout->setSpacing(0);
@@ -2011,17 +1692,6 @@ private:
         connect(volumeSlider_, &QSlider::valueChanged, this, [this](int value) { setVolume(value); });
         controlsLayout->addWidget(volumeSlider_);
         controlsLayout->addStretch(1);
-        chatButton_ = new QPushButton(controlBar_);
-        chatButton_->setObjectName(QStringLiteral("controlBtn"));
-        chatButton_->setFixedSize(38, 38);
-        chatButton_->setCursor(Qt::PointingHandCursor);
-        chatButton_->setFocusPolicy(Qt::NoFocus);
-        chatButton_->setCheckable(true);
-        chatButton_->setEnabled(false);
-        chatButton_->setIcon(makeIcon(SVG_CHAT, 18));
-        chatButton_->setIconSize(QSize(18, 18));
-        connect(chatButton_, &QPushButton::clicked, this, [this] { toggleChatPanel(); });
-        controlsLayout->addWidget(chatButton_);
         fullscreenButton_ = new QPushButton(controlBar_);
         fullscreenButton_->setObjectName(QStringLiteral("controlBtn"));
         fullscreenButton_->setFixedSize(38, 38);
@@ -2032,46 +1702,9 @@ private:
         connect(fullscreenButton_, &QPushButton::clicked, this, [this] { toggleFullscreen(); });
         controlsLayout->addWidget(fullscreenButton_);
         mainLayout->addWidget(controlBar_);
-        chatPanel_ = new QWidget(body);
-        chatPanel_->setObjectName(QStringLiteral("chatPanel"));
-        chatPanel_->setFixedWidth(340);
-        chatPanel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        chatPanel_->setStyleSheet(QStringLiteral("#chatPanel { background-color: #0E0E10; border-left: 1px solid #252529; }"));
-        auto *chatLayout = new QVBoxLayout(chatPanel_);
-        chatLayout->setContentsMargins(0, 0, 0, 0);
-        chatLayout->setSpacing(0);
-        auto *chatHeader = new QWidget(chatPanel_);
-        chatHeader->setFixedHeight(44);
-        chatHeader->setStyleSheet(QStringLiteral("background-color: #18181b; border-bottom: 1px solid #252529;"));
-        auto *chatHeaderLayout = new QHBoxLayout(chatHeader);
-        chatHeaderLayout->setContentsMargins(14, 0, 12, 0);
-        auto *chatTitle = new QLabel(QStringLiteral("ЧАТ"), chatHeader);
-        chatTitle->setStyleSheet(QStringLiteral("background: transparent; color: #adadb8; font-size: 11px; font-weight: 700; letter-spacing: 1px;"));
-        chatHeaderLayout->addWidget(chatTitle);
-        chatHeaderLayout->addStretch();
-        chatLayout->addWidget(chatHeader);
-        chatView_ = new QWebEngineView(chatPanel_);
-        chatView_->setPage(new QWebEnginePage(webProfile_, chatView_));
-        chatView_->page()->setBackgroundColor(QColor(14, 14, 16));
-        chatView_->page()->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
-        chatView_->page()->settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
-        chatView_->setContextMenuPolicy(Qt::NoContextMenu);
-        chatLayout->addWidget(chatView_, 1);
-        chatPanel_->hide();
         bodyLayout->addWidget(mainArea_, 1);
-        bodyLayout->addWidget(chatPanel_);
-        contentLayout->addWidget(body, 1);
-        root->addWidget(contentRoot_);
+        root->addWidget(body, 1);
         setCentralWidget(central);
-        accountsOverlay_ = new AccountsOverlay(
-            webProfile_,
-            central,
-            [this](const QString &platform) { clearWebSession(platform); },
-            [this] { if (chatPanelVisible_ && !currentUrl_.isEmpty() && chatView_) loadActiveChat(); }
-        );
-        accountsOverlay_->setGeometry(central->rect());
-        accountsOverlay_->hide();
-        connect(accountsOverlay_, &AccountsOverlay::closeRequested, this, [this] { closeAccountsDialog(); });
     }
 
     QVector<ChannelEntry> loadChannels() const {
@@ -2136,7 +1769,6 @@ private:
         metadataInflight_.remove(url);
         if (currentUrl_ == url) {
             currentUrl_.clear();
-            clearChatPanel();
             const int session = ++sessionId_;
             sessionToken_->store(session, std::memory_order_release);
             playbackStarted_ = false;
@@ -2266,143 +1898,6 @@ private:
             QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
             if (paused_) QTimer::singleShot(50, this, [this] { showPauseBadge(); });
         }
-    }
-
-    void initializeWebProfile() {
-        const QString webData = QDir(appDirectory()).filePath(QStringLiteral("webdata"));
-        const QString storagePath = QDir(webData).filePath(QStringLiteral("storage"));
-        const QString cachePath = QDir(webData).filePath(QStringLiteral("cache"));
-        QDir().mkpath(storagePath);
-        QDir().mkpath(cachePath);
-        webProfile_ = new QWebEngineProfile(QStringLiteral("StreamlinkMultistream"), QCoreApplication::instance());
-        webProfile_->setHttpUserAgent(QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
-        webProfile_->setHttpAcceptLanguage(QStringLiteral("ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"));
-        QWebEngineScript webdriverScript;
-        webdriverScript.setName(QStringLiteral("streamlink-webdriver-mask"));
-        webdriverScript.setInjectionPoint(QWebEngineScript::DocumentCreation);
-        webdriverScript.setWorldId(QWebEngineScript::MainWorld);
-        webdriverScript.setRunsOnSubFrames(true);
-        webdriverScript.setSourceCode(QStringLiteral("(function(){try{Object.defineProperty(Navigator.prototype,'webdriver',{get:()=>undefined,configurable:true});Object.defineProperty(navigator,'webdriver',{get:()=>undefined,configurable:true});}catch(e){}})();"));
-        webProfile_->scripts()->insert(webdriverScript);
-        webProfile_->setPersistentStoragePath(storagePath);
-        webProfile_->setCachePath(cachePath);
-        webProfile_->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
-        webProfile_->setHttpCacheType(QWebEngineProfile::DiskHttpCache);
-        webProfile_->setHttpCacheMaximumSize(128 * 1024 * 1024);
-        auto *cookieStore = webProfile_->cookieStore();
-        connect(cookieStore, &QWebEngineCookieStore::cookieAdded, this, [this](const QNetworkCookie &cookie) {
-            webCookies_.insert(webCookieKey(cookie), cookie);
-        });
-        connect(cookieStore, &QWebEngineCookieStore::cookieRemoved, this, [this](const QNetworkCookie &cookie) {
-            webCookies_.remove(webCookieKey(cookie));
-        });
-        cookieStore->loadAllCookies();
-    }
-
-    static QString webCookieKey(const QNetworkCookie &cookie) {
-        return cookie.domain() + QLatin1Char('|') +
-               cookie.path() + QLatin1Char('|') +
-               QString::fromLatin1(cookie.name());
-    }
-
-    void clearWebSession(const QString &platform) {
-        if (!webProfile_) return;
-        const QString host = platform == QStringLiteral("kick") ? QStringLiteral("kick.com") : QStringLiteral("twitch.tv");
-        QList<QNetworkCookie> matchingCookies;
-        for (const QNetworkCookie &cookie : webCookies_) {
-            QString domain = cookie.domain().trimmed().toLower();
-            while (domain.startsWith(QLatin1Char('.'))) domain.remove(0, 1);
-            if (domain == host || domain.endsWith(QStringLiteral(".") + host)) matchingCookies.append(cookie);
-        }
-        auto *store = webProfile_->cookieStore();
-        for (const QNetworkCookie &cookie : matchingCookies) store->deleteCookie(cookie);
-        if (chatView_ && !currentUrl_.isEmpty()) {
-            const bool samePlatform = platform == QStringLiteral("kick")
-                ? currentUrl_.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)
-                : currentUrl_.contains(QStringLiteral("twitch.tv"), Qt::CaseInsensitive);
-            if (samePlatform) chatView_->page()->runJavaScript(QStringLiteral("try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}"));
-        }
-        writeVlcLog(QStringLiteral("Cleared %1 stored cookies for %2.").arg(matchingCookies.size()).arg(platform));
-    }
-
-    void showAccountsDialog() {
-        if (closing_ || !webProfile_ || !accountsOverlay_ || !contentRoot_ || accountsOverlay_->isVisible()) return;
-        hideBadge();
-        if (overlay_ && overlay_->isVisible()) overlay_->hide();
-        if (centralWidget()) accountsOverlay_->setGeometry(centralWidget()->rect());
-        accountsBlurEffect_ = new QGraphicsBlurEffect(contentRoot_);
-        accountsBlurEffect_->setBlurRadius(12.0);
-        contentRoot_->setGraphicsEffect(accountsBlurEffect_);
-        accountsBlurEffect_->setEnabled(true);
-        accountsOverlay_->show();
-        accountsOverlay_->raise();
-        accountsOverlay_->raiseCard();
-        accountsOverlay_->setFocus(Qt::OtherFocusReason);
-    }
-
-    void closeAccountsDialog() {
-        if (!accountsOverlay_) return;
-        const bool wasVisible = accountsOverlay_->isVisible();
-        accountsOverlay_->hide();
-        if (accountsBlurEffect_) {
-            accountsBlurEffect_->setEnabled(false);
-            if (contentRoot_) contentRoot_->setGraphicsEffect(nullptr);
-            accountsBlurEffect_ = nullptr;
-        }
-        if (!wasVisible) return;
-        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
-        if (chatPanelVisible_ && !currentUrl_.isEmpty() && chatView_) {
-            QTimer::singleShot(0, this, [this] { loadActiveChat(); });
-        }
-        activateWindow();
-    }
-
-    QString activeChatUrl() const {
-        const QString channel = parseChannelName(currentUrl_);
-        if (channel.isEmpty()) return {};
-        const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(channel));
-        if (currentUrl_.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)) {
-            return QStringLiteral("https://kick.com/popout/%1/chat").arg(encoded);
-        }
-        return QStringLiteral("https://www.twitch.tv/popout/%1/chat?darkpopout").arg(encoded);
-    }
-
-    void loadActiveChat() {
-        if (!chatPanelVisible_ || currentUrl_.isEmpty() || !chatView_) return;
-        const QUrl target(activeChatUrl());
-        if (!target.isValid() || target.isEmpty()) return;
-        chatView_->setUrl(target);
-    }
-
-    void updateChatForActiveChannel() {
-        if (currentUrl_.isEmpty()) {
-            clearChatPanel();
-            return;
-        }
-        chatButton_->setEnabled(true);
-        if (chatPanelVisible_) loadActiveChat();
-    }
-
-    void toggleChatPanel() {
-        if (currentUrl_.isEmpty()) {
-            clearChatPanel();
-            return;
-        }
-        chatPanelVisible_ = !chatPanelVisible_;
-        chatPanel_->setVisible(chatPanelVisible_);
-        chatButton_->setChecked(chatPanelVisible_);
-        if (chatPanelVisible_) loadActiveChat();
-        rebindVideoSurface();
-    }
-
-    void clearChatPanel() {
-        chatPanelVisible_ = false;
-        if (chatPanel_) chatPanel_->hide();
-        if (chatButton_) {
-            chatButton_->setChecked(false);
-            chatButton_->setEnabled(false);
-        }
-        if (chatView_) chatView_->setUrl(QUrl(QStringLiteral("about:blank")));
     }
 
     void setLoading(bool loading) {
@@ -2697,7 +2192,6 @@ private:
         const int session = sessionId_;
         sessionToken_->store(session, std::memory_order_release);
         currentUrl_ = url;
-        updateChatForActiveChannel();
         currentQuality_ = qualityForUrl(url);
         playbackStarted_ = false;
         loading_ = true;
@@ -2981,7 +2475,7 @@ private:
 
     void updateOverlayGeometry() {
         if (!overlay_) return;
-        if (modalOpen_ || (accountsOverlay_ && accountsOverlay_->isVisible()) || overlay_->state().isEmpty()) {
+        if (modalOpen_ || overlay_->state().isEmpty()) {
             if (overlay_->isVisible()) overlay_->hide();
             return;
         }
@@ -3009,14 +2503,14 @@ private:
         if (badge_->pos() != target) badge_->move(target);
     }
     void showPauseBadge() {
-        if (modalOpen_ || (accountsOverlay_ && accountsOverlay_->isVisible())) return;
+        if (modalOpen_) return;
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         badge_->showPersistent(SVG_PAUSE, center);
         badgeTimer_->start();
     }
     void showPlayFade() {
-        if (modalOpen_ || (accountsOverlay_ && accountsOverlay_->isVisible())) return;
+        if (modalOpen_) return;
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         badge_->showFade(SVG_PLAY, center, 450);
@@ -3071,9 +2565,6 @@ private:
     QHash<QString, ChannelMeta> metadata_;
     QSet<QString> metadataInflight_;
     QNetworkAccessManager *network_ = nullptr;
-    QWebEngineProfile *webProfile_ = nullptr;
-    QHash<QString, QNetworkCookie> webCookies_;
-    QGraphicsBlurEffect *accountsBlurEffect_ = nullptr;
     libvlc_instance_t *vlc_ = nullptr;
     libvlc_media_player_t *player_ = nullptr;
     QString startupError_;
@@ -3099,10 +2590,7 @@ private:
     bool closing_ = false;
     bool sidebarCollapsed_ = false;
     bool modalOpen_ = false;
-    bool chatPanelVisible_ = false;
 
-    QWidget *contentRoot_ = nullptr;
-    AccountsOverlay *accountsOverlay_ = nullptr;
     TitleBar *titleBar_ = nullptr;
     QWidget *sidebar_ = nullptr;
     QWidget *sidebarHeader_ = nullptr;
@@ -3122,13 +2610,10 @@ private:
     QLabel *infoName_ = nullptr;
     QLabel *infoSeparator_ = nullptr;
     QLabel *infoCategory_ = nullptr;
-    QWidget *chatPanel_ = nullptr;
-    QWebEngineView *chatView_ = nullptr;
     QWidget *controlBar_ = nullptr;
     QPushButton *playButton_ = nullptr;
     QPushButton *volumeButton_ = nullptr;
     QSlider *volumeSlider_ = nullptr;
-    QPushButton *chatButton_ = nullptr;
     QPushButton *fullscreenButton_ = nullptr;
     VideoOverlay *overlay_ = nullptr;
     PlayPauseBadge *badge_ = nullptr;
