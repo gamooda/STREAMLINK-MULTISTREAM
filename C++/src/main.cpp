@@ -1730,6 +1730,7 @@ private:
                     if (entry.url.compare(QStringLiteral("https://www.twitch.tv/dunduk"), Qt::CaseInsensitive) == 0) continue;
                     entry.name = parseChannelName(entry.url);
                     if (entry.name.isEmpty()) entry.name = object.value(QStringLiteral("name")).toString(entry.url);
+                    if (entry.name.compare(QStringLiteral("dunduk"), Qt::CaseInsensitive) == 0) continue;
                     entry.quality = object.value(QStringLiteral("quality")).toString(QStringLiteral("best"));
                     if (!entry.url.isEmpty()) result.push_back(entry);
                 }
@@ -2088,14 +2089,6 @@ private:
         process->start();
     }
 
-    void refreshAllChannelStatuses() {
-        if (closing_) return;
-        for (const ChannelEntry &entry : channels_) {
-            requestMetadata(entry.url);
-            if (entry.url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive) && (!metadata_.contains(entry.url) || !metadata_.value(entry.url).statusKnown)) requestStreamlinkStatus(entry.url);
-        }
-        if (nasralExpanded_) refreshNasralStatuses();
-    }
     void refreshAllChannelStatuses() {
         if (closing_) return;
         for (const ChannelEntry &entry : channels_) requestMetadata(entry.url);
