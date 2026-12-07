@@ -2138,7 +2138,7 @@ private:
         const QString endpoint = QStringLiteral("https://kick.com/api/v%1/channels/%2").arg(fallback ? 1 : 2).arg(meta.name);
         QNetworkRequest request{QUrl(endpoint)};
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
-        request.setRawHeader("Accept", "application/json, text/plain, */*");
+        request.setRawHeader("Accept", "application/json");
         request.setRawHeader("Origin", "https://kick.com");
         request.setRawHeader("Referer", QUrl(QStringLiteral("https://kick.com/%1").arg(meta.name)).toEncoded());
         request.setTransferTimeout(10000);
@@ -2692,7 +2692,6 @@ int main(int argc, char *argv[]) {
             return result;
         }
     }
-    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Streamlink Multistream"));
     app.setOrganizationName(QStringLiteral("Gamoda"));
