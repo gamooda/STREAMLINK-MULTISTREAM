@@ -2082,7 +2082,7 @@ private:
     }
 
     void requestBytes(const QString &url, std::function<void(QByteArray)> callback) {
-        const bool kickImage = url.contains(QStringLiteral("files.kick.com/images/user/"), Qt::CaseInsensitive);
+        const bool kickImage = url.contains(QStringLiteral("files.kick.com/images/user/"), Qt::CaseInsensitive) || url.contains(QStringLiteral("unavatar.io/kick/"), Qt::CaseInsensitive);
         QNetworkRequest request{QUrl(url)};
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
         request.setRawHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
@@ -2334,6 +2334,7 @@ private:
             }
             if (meta.avatarUrl.startsWith(QStringLiteral("//"))) meta.avatarUrl.prepend(QStringLiteral("https:"));
             meta.avatarUrl.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+            if (meta.avatarUrl.isEmpty()) meta.avatarUrl = QStringLiteral("https://unavatar.io/kick/%1").arg(meta.name.toLower());
             finishMetadata(url, meta);
         });
     }
