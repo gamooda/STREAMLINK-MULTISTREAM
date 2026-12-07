@@ -4,7 +4,8 @@ Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Tw
 
 ## Features
 
-- Twitch and Kick channel list with saved quality per channel.
+- Twitch and Kick channel list with saved quality per channel; live channels are moved to the top.
+- Expandable NASRAL event with Twitch, Kick, VK Video Live and GoodGame streams; W.TV links open in the browser.
 - Live/offline status refreshes on startup, on channel addition and every 30 seconds.
 - Grayscale offline avatars and green circular live indicators.
 - Channel metadata and circular avatars.
@@ -18,6 +19,8 @@ Windows desktop viewer built with C++17, Qt 6 and libVLC. Streamlink resolves Tw
 The GitHub Actions workflow builds a portable x64 package containing the application, Qt runtime, VLC runtime and a reduced portable Streamlink runtime. Download the `Streamlink-Multistream-Windows` artifact from the latest successful **Build Windows** workflow run.
 
 Run `StreamlinkMultistream.exe`. The first run creates `channels.json` next to the executable. Twitch and Kick URLs can be added from the plus button.
+
+NASRAL event artwork is bundled into the executable. Twitch, Kick, VK Video Live and GoodGame event links open inside the app through Streamlink. W.TV is opened in the browser because it has no built-in Streamlink plugin.
 
 ## Build requirements
 
