@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Twitch VLC Viewer</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="app" class="app-shell">
+  <header class="titlebar" id="titlebar">
+    <div class="title-brand">
+      <span class="app-mark"><svg viewBox='0 0 24 24' aria-hidden='true'><path fill='#9147ff' d='M4 2h16v12l-4 4h-4l-3 3v-3H4z'/><path fill='#0e0e10' d='M6 4v12h5v2l2-2h3l2-3V4z'/><path fill='#9147ff' d='M10 7h2v6h-2zm4 0h2v6h-2z'/></svg></span>
+      <span class="title-text">Twitch VLC Viewer</span>
+    </div>
+    <div class="window-actions">
+      <button class="window-button" id="minimize-button" aria-label="Свернуть" title="Свернуть"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="window-button" id="maximize-button" aria-label="Развернуть" title="Развернуть"><svg viewBox="0 0 24 24" id="maximize-icon"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button>
+      <button class="window-button close-window" id="close-button" aria-label="Закрыть" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="sidebar-heading" id="sidebar-heading">КАНАЛЫ</div>
+        <button class="sidebar-toggle" id="sidebar-toggle" title="Свернуть список" aria-label="Свернуть список"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <section class="nasral-section">
+          <button class="nasral-header" id="nasral-toggle" aria-expanded="false">
+            <span class="nasral-logo" id="nasral-logo">N</span>
+            <span class="nasral-title">NASRAL</span>
+            <svg class="nasral-chevron" viewBox="0 0 24 24"><path d="M7 9l5 5 5-5"/></svg>
+          </button>
+          <div class="nasral-list" id="nasral-list" hidden></div>
+        </section>
+        <div class="channel-list" id="channel-list"></div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <button class="add-channel-button" id="add-channel-button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Добавить канал</span></button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <section class="video-frame" id="video-frame">
+        <div class="video-surface" id="video-surface"></div>
+        <div class="video-message" id="video-message">
+          <div class="video-spinner" id="video-spinner" hidden></div>
+          <div class="video-message-title" id="video-message-title">Выберите канал для просмотра</div>
+          <div class="video-message-detail" id="video-message-detail"></div>
+        </div>
+      </section>
+
+      <section class="info-bar" id="info-bar" hidden>
+        <div class="info-avatar" id="info-avatar">?</div>
+        <div class="info-copy">
+          <div class="info-stream-title" id="info-stream-title"></div>
+          <div class="info-meta"><span id="info-name"></span><span class="info-separator" id="info-separator">•</span><span class="info-category" id="info-category"></span></div>
+        </div>
+      </section>
+
+      <footer class="control-bar" id="control-bar">
+        <div class="control-group">
+          <button class="control-button primary-control" id="play-button" title="Воспроизвести" disabled><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+          <button class="control-button volume-control" id="mute-button" title="Выключить звук" disabled><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg></button>
+          <input type="range" class="volume-slider" id="volume-slider" min="0" max="100" value="80" disabled>
+          <span class="volume-value" id="volume-value">80%</span>
+        </div>
+        <div class="control-status" id="control-status">ГОТОВ</div>
+        <button class="control-button fullscreen-control" id="fullscreen-button" title="На весь экран" disabled><svg viewBox="0 0 24 24" id="fullscreen-icon"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
+      </footer>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="modal-backdrop" id="add-modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h2 id="modal-title">Добавить канал</h2>
+        <button class="modal-close" id="modal-close" aria-label="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <form id="add-channel-form">
+        <input id="channel-url" type="text" autocomplete="url" placeholder="Ссылка на Twitch или Kick..." required>
+        <div class="modal-error" id="modal-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="button-secondary" id="modal-cancel">Отмена</button>
+          <button type="submit" class="button-primary" id="modal-submit">Добавить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+<script src="./app.js"></script>
+</body>
+</html>
