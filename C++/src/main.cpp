@@ -2218,8 +2218,18 @@ private:
             }
             if (currentUrl_ == url) updateInfoBar();
         };
+        auto completeWithKickFallback = [this, url, meta, complete](const QByteArray &bytes) mutable {
+            QPixmap image;
+            const bool validImage = !bytes.isEmpty() && image.loadFromData(bytes);
+            if (!validImage && url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive) && !meta.avatarUrl.contains(QStringLiteral("unavatar.io"), Qt::CaseInsensitive)) {
+                const QString fallbackUrl = QStringLiteral("https://unavatar.io/kick/%1").arg(meta.name.toLower());
+                requestBytes(fallbackUrl, complete);
+                return;
+            }
+            complete(bytes);
+        };
         const bool useCachedImage = meta.avatarCacheFresh && !meta.avatar32.isNull() && meta.avatarUrl == meta.cachedAvatarUrl;
-        if (!meta.avatarUrl.isEmpty() && !useCachedImage) requestBytes(meta.avatarUrl, complete);
+        if (!meta.avatarUrl.isEmpty() && !useCachedImage) requestBytes(meta.avatarUrl, completeWithKickFallback);
         else complete({});
     }
 
