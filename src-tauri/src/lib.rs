@@ -598,18 +598,19 @@ fn window_start_dragging(window: WebviewWindow) -> Result<(), String> {
 
 pub fn run() {
     let directory = data_directory();
-    let state = Arc::new(AppState::new(directory.clone()));
+    let state = Arc::new(AppState::new(directory));
     let setup_state = Arc::clone(&state);
 
     tauri::Builder::default()
         .manage(state)
         .setup(move |app| {
-            let window = app.get_webview_window("main").ok_or("Главное окно не найдено.")?;
+            let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Главное окно не найдено."))?;
             match NativeVideo::create(&window) {
                 Ok(video) => {
                     let hwnd = video.hwnd();
                     *setup_state.native_video.lock().unwrap_or_else(|error| error.into_inner()) = Some(video);
-                    match VlcPlayer::create(&setup_state.install_directory, hwnd, setup_state.volume.load(Ordering::Acquire)) {
+                    let vlc_directory = setup_state.install_directory.join("resources").join("vlc");
+                    match VlcPlayer::create(&vlc_directory, hwnd, setup_state.volume.load(Ordering::Acquire)) {
                         Ok(player) => {
                             *setup_state.vlc.lock().unwrap_or_else(|error| error.into_inner()) = Some(player);
                         }
