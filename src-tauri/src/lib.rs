@@ -114,9 +114,9 @@ async fn fetch_channel_metadata(state: &AppState, url: &str) -> ChannelMeta {
     if host.contains("twitch.tv") {
         fetch_twitch(&state.client, &state.directory, url, meta).await
     } else if host.contains("kick.com") {
-        fetch_kick(&state.client, &state.directory, url, meta).await
+        fetch_kick(&state.client, &state.directory, &state.install_directory, url, meta).await
     } else if streamlink_supports(url) {
-        let (live, _) = streamlink::is_live(&state.directory, url).await;
+        let (live, _) = streamlink::is_live(&state.install_directory, url).await;
         meta.status_known = true;
         meta.is_live = live;
         meta
@@ -191,7 +191,7 @@ async fn fetch_twitch(client: &Client, directory: &std::path::Path, url: &str, m
     meta
 }
 
-async fn fetch_kick(client: &Client, directory: &std::path::Path, url: &str, mut meta: ChannelMeta) -> ChannelMeta {
+async fn fetch_kick(client: &Client, directory: &std::path::Path, install_directory: &std::path::Path, url: &str, mut meta: ChannelMeta) -> ChannelMeta {
     for version in [2, 1] {
         let endpoint = format!("https://kick.com/api/v{version}/channels/{}", meta.name);
         let response = client
@@ -280,7 +280,7 @@ async fn fetch_kick(client: &Client, directory: &std::path::Path, url: &str, mut
     }
     if !meta.status_known {
         meta.status_known = true;
-        let (live, _) = streamlink::is_live(directory, url).await;
+        let (live, _) = streamlink::is_live(install_directory, url).await;
         meta.is_live = live;
     }
     meta
