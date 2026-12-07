@@ -521,6 +521,14 @@ private:
     bool hovered_ = false;
 };
 
+struct NasralCardWidgets {
+    HoverFrame *card = nullptr;
+    QLabel *avatar = nullptr;
+    ElidedLabel *name = nullptr;
+    QComboBox *quality = nullptr;
+    QHash<QString, QPushButton *> platformButtons;
+};
+
 class ChannelCard : public QWidget {
     Q_OBJECT
 public:
@@ -954,7 +962,7 @@ private:
 class PlayPauseBadge : public QWidget {
     Q_OBJECT
 public:
-    PlayPauseBadge() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowStaysOnTopHint) {
+    explicit PlayPauseBadge(QWidget *owner = nullptr) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus) {
         setAttribute(Qt::WA_TranslucentBackground, true);
         setAttribute(Qt::WA_ShowWithoutActivating, true);
         setAttribute(Qt::WA_NoSystemBackground, true);
@@ -1298,17 +1306,14 @@ public:
         overlay_->setState(QStringLiteral("idle"), QStringLiteral("Выберите канал для просмотра"));
         connect(overlay_, &VideoOverlay::clicked, this, [this] { onOverlayClicked(); });
         connect(overlay_, &VideoOverlay::doubleClicked, this, [this] { onOverlayDoubleClicked(); });
-        badge_ = new PlayPauseBadge;
+        badge_ = new PlayPauseBadge(this);
         modal_ = new AddChannelModal(this);
         modal_->hide();
         connect(modal_, &AddChannelModal::submitted, this, [this](const QString &raw) { addChannelFromUrl(raw); closeAddModal(); });
         connect(modal_, &AddChannelModal::cancelled, this, [this] { closeAddModal(); });
         qApp->installEventFilter(this);
         videoFrame_->installEventFilter(this);
-        geoTimer_ = new QTimer(this);
-        geoTimer_->setInterval(16);
-        connect(geoTimer_, &QTimer::timeout, this, [this] { updateOverlayGeometry(); });
-        geoTimer_->start();
+        videoContainer_->installEventFilter(this);
         badgeTimer_ = new QTimer(this);
         badgeTimer_->setInterval(50);
         connect(badgeTimer_, &QTimer::timeout, this, [this] { syncBadgePosition(); });
@@ -1373,8 +1378,13 @@ protected:
         } else if (event->type() == QEvent::ActivationChange) {
             if (!isActiveWindow()) {
                 if (overlay_ && overlay_->isVisible()) overlay_->hide();
+                hideBadge();
             } else {
-                QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+                QTimer::singleShot(0, this, [this] {
+                    updateOverlayGeometry();
+                    syncBadgePosition();
+                    if (paused_ && !currentUrl_.isEmpty()) showPauseBadge();
+                });
             }
         }
         QMainWindow::changeEvent(event);
@@ -1417,6 +1427,11 @@ protected:
                     }
                 }
             }
+        } else if (object == videoContainer_ && (type == QEvent::Resize || type == QEvent::Move || type == QEvent::Show)) {
+            QTimer::singleShot(0, this, [this] {
+                updateOverlayGeometry();
+                syncBadgePosition();
+            });
         } else if (type == QEvent::MouseButtonDblClick && object == videoFrame_ && canToggleFullscreen()) {
             toggleFullscreen();
             return true;
@@ -1430,7 +1445,6 @@ protected:
     void closeEvent(QCloseEvent *event) override {
         closing_ = true;
         ++sessionId_;
-        if (geoTimer_) geoTimer_->stop();
         if (badgeTimer_) badgeTimer_->stop();
         if (statusTimer_) statusTimer_->stop();
         hideBadge();
@@ -1887,24 +1901,41 @@ private:
     }
 
     QString platformIconSvg(const QString &url, bool live) const {
-        const QString color = platformBrandColor(url, live);
+        const QString color = live ? platformBrandColor(url, true) : QStringLiteral("#777781");
         const QString host = QUrl(url).host().toLower();
         if (host.contains(QStringLiteral("twitch.tv"))) {
-            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%1' d='M3 2h19v12l-5 5h-4l-4 4v-4H3V2zm3 3v11h4v2l2-2h4l3-3V5H6z'/><path fill='#17171b' d='M10 7h2v6h-2zm5 0h2v6h-2z'/></svg>").arg(color);
+            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%1' d='%2'/></svg>").arg(color, QStringLiteral("M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"));
         }
         if (host.contains(QStringLiteral("kick.com"))) {
-            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%1' d='M3 2h6v7l7-7h7l-9 9 10 11h-7L9 14v8H3V2z'/></svg>").arg(color);
+            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%1' d='%2'/></svg>").arg(color, QStringLiteral("M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"));
         }
         if (host.contains(QStringLiteral("live.vkvideo.ru")) || host.contains(QStringLiteral("live.vkplay.ru")) || host.contains(QStringLiteral("vkplay.live"))) {
-            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect x='2' y='3' width='20' height='16' rx='4' fill='%1'/><path d='M10 7l7 4-7 4V7z' fill='#17171b'/><path d='M8 22h8' stroke='%1' stroke-width='2' stroke-linecap='round'/></svg>").arg(color);
+            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><path fill='#0077ff' d='M5 8a6 6 0 0 1 6-6h25a6 6 0 0 1 6 6v25a6 6 0 0 1-6 6H11a6 6 0 0 1-6-6z'/><path fill='#ff365b' d='M11 4a6 6 0 0 1 6-6h25a6 6 0 0 1 6 6v25a6 6 0 0 1-6 6H17a6 6 0 0 1-6-6z'/><path fill='#fff' d='M21 12.5a2 2 0 0 1 3-1.73l10.5 6.06a2 2 0 0 1 0 3.46L24 26.35a2 2 0 0 1-3-1.73z'/></svg>");
         }
         if (host.contains(QStringLiteral("goodgame.ru"))) {
-            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%1' d='M6 6h12a4 4 0 0 1 3.9 3.1l1 5.1a3 3 0 0 1-4.8 2.9L15 15H9l-3.1 2.1a3 3 0 0 1-4.8-2.9l1-5.1A4 4 0 0 1 6 6z'/><path d='M6 9v5m-2.5-2.5h5M16 10h.1M19 13h.1' stroke='#17171b' stroke-width='1.8' stroke-linecap='round'/></svg>").arg(color);
+            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 43 19'><path fill='%1' d='%2'/></svg>").arg(color, QStringLiteral("Combined-Shape"));
         }
         if (host == QStringLiteral("w.tv")) {
-            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9' fill='none' stroke='%1' stroke-width='2.2'/><path d='M9 7v10l8-5-8-5z' fill='%1'/></svg>").arg(color);
+            return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><path fill='%1' d='M3 5h8l5 20 5-15h6l5 15 5-20h8L35 43h-7l-6-18-6 18H9z'/><path fill='%1' d='M32 30h5l3 12h-5zM39 22h5l2 20h-5z'/></svg>").arg(color);
         }
-        return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='8' fill='none' stroke='%1' stroke-width='2'/><path d='M8 12h8M12 8v8' stroke='%1' stroke-width='2' stroke-linecap='round'/></svg>").arg(color);
+        return QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='8' fill='none' stroke='%1' stroke-width='2'/></svg>").arg(color);
+    }
+
+    QIcon platformIcon(const QString &url, bool live) const {
+        const QString host = QUrl(url).host().toLower();
+        const QString svg = platformIconSvg(url, live);
+        QSvgRenderer renderer(svg.toUtf8());
+        const QSize canvas(34, 22);
+        QPixmap pixmap(canvas);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        const QSizeF source = renderer.defaultSize();
+        const qreal scale = qMin((canvas.width() - 2) / source.width(), (canvas.height() - 2) / source.height());
+        const QSizeF target(source.width() * scale, source.height() * scale);
+        const QRectF bounds((canvas.width() - target.width()) / 2.0, (canvas.height() - target.height()) / 2.0, target.width(), target.height());
+        renderer.render(&painter, bounds);
+        painter.end();
+        return QIcon(pixmap);
     }
 
     bool streamlinkSupports(const QString &url) const {
@@ -1979,15 +2010,126 @@ private:
         }
     }
 
-    void populateNasral() {
-        while (nasralLayout_->count()) {
-            QLayoutItem *item = nasralLayout_->takeAt(0);
-            if (item->widget()) {
-                item->widget()->hide();
-                item->widget()->deleteLater();
-            }
-            delete item;
+    void createNasralCard(const NasralStreamer &streamer) {
+        auto *personCard = new HoverFrame(nasralPanel_);
+        personCard->setObjectName(QStringLiteral("nasralPerson"));
+        personCard->setFixedHeight(48);
+        personCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        personCard->setStyleSheet(QStringLiteral("QFrame#nasralPerson { background: #202024; border: 1px solid #303036; border-radius: 6px; }"));
+        auto *personLayout = new QHBoxLayout(personCard);
+        personLayout->setContentsMargins(7, 4, 6, 4);
+        personLayout->setSpacing(5);
+
+        NasralCardWidgets widgets;
+        widgets.card = personCard;
+        widgets.avatar = new QLabel(personCard);
+        widgets.avatar->setFixedSize(32, 32);
+        widgets.avatar->setAlignment(Qt::AlignCenter);
+        widgets.avatar->setAttribute(Qt::WA_TransparentForMouseEvents);
+        personLayout->addWidget(widgets.avatar);
+        personCard->watchWidget(widgets.avatar);
+
+        widgets.name = new ElidedLabel(personCard);
+        widgets.name->setMinimumWidth(0);
+        widgets.name->setFullText(streamer.name);
+        personLayout->addWidget(widgets.name, 1);
+        personCard->watchWidget(widgets.name);
+
+        widgets.quality = new QComboBox(personCard);
+        widgets.quality->setObjectName(QStringLiteral("cardQuality"));
+        widgets.quality->addItems(QUALITIES);
+        widgets.quality->setCurrentText(nasralQualities_.value(streamer.urls.first(), QStringLiteral("best")));
+        widgets.quality->setFixedSize(56, 20);
+        widgets.quality->setFocusPolicy(Qt::NoFocus);
+        widgets.quality->setCursor(Qt::PointingHandCursor);
+        widgets.quality->view()->setMinimumWidth(110);
+        personCard->setPopupWidget(widgets.quality->view());
+        personCard->watchWidget(widgets.quality->view());
+        widgets.quality->setToolTip(QStringLiteral("Качество потока"));
+        widgets.quality->hide();
+        connect(widgets.quality, &QComboBox::currentTextChanged, this, [this, urls = streamer.urls](const QString &value) {
+            for (const QString &url : urls) nasralQualities_.insert(url, value);
+        });
+        personLayout->addWidget(widgets.quality);
+        personCard->watchWidget(widgets.quality);
+
+        for (const QString &url : streamer.urls) {
+            auto *platformButton = new QPushButton(personCard);
+            platformButton->setObjectName(QStringLiteral("nasralPlatform"));
+            platformButton->setFocusPolicy(Qt::NoFocus);
+            platformButton->setFixedSize(url.contains(QStringLiteral("goodgame.ru"), Qt::CaseInsensitive) ? 36 : 25, 22);
+            platformButton->setIconSize(QSize(32, 20));
+            platformButton->hide();
+            connect(platformButton, &QPushButton::clicked, this, [this, url, quality = widgets.quality] {
+                if (platformIsLive(url)) startStream(url, quality->currentText());
+            });
+            personLayout->addWidget(platformButton);
+            personCard->watchWidget(platformButton);
+            widgets.platformButtons.insert(url, platformButton);
         }
+
+        connect(personCard, &HoverFrame::hoverChanged, this, [this, name = streamer.name](bool hovered) {
+            auto it = nasralCardWidgets_.find(name);
+            if (it == nasralCardWidgets_.end()) return;
+            const NasralStreamer *source = nullptr;
+            for (const NasralStreamer &candidate : nasralStreamers()) {
+                if (candidate.name == name) {
+                    source = &candidate;
+                    break;
+                }
+            }
+            if (!source) return;
+            const bool anyLive = nasralStreamerIsLive(*source);
+            if (it->quality) it->quality->setVisible(hovered && anyLive);
+            for (auto button = it->platformButtons.begin(); button != it->platformButtons.end(); ++button) {
+                if (button.value()) button.value()->setVisible(hovered);
+            }
+        });
+
+        nasralCardWidgets_.insert(streamer.name, widgets);
+        nasralLayout_->addWidget(personCard);
+    }
+
+    void updateNasralCard(const NasralStreamer &streamer) {
+        auto it = nasralCardWidgets_.find(streamer.name);
+        if (it == nasralCardWidgets_.end()) return;
+        const bool anyLive = nasralStreamerIsLive(streamer);
+        const QPixmap avatarPixmap = nasralAvatar(streamer);
+        it->avatar->setStyleSheet(QStringLiteral("background: #2a2a2e; border: 2px solid %1; border-radius: 16px; color: #c5c5ce; font-size: 12px; font-weight: 700;")
+            .arg(anyLive ? QStringLiteral("#22c55e") : QStringLiteral("#414149")));
+        if (!avatarPixmap.isNull()) {
+            const QPixmap displayAvatar = anyLive ? avatarPixmap : grayscalePixmap(avatarPixmap);
+            it->avatar->setPixmap(displayAvatar.scaled(28, 28, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            it->avatar->setText({});
+        } else {
+            it->avatar->setPixmap({});
+            it->avatar->setText(streamer.name.left(1).toUpper());
+        }
+        it->name->setStyleSheet(QStringLiteral("background: transparent; color: %1; font-size: 11px; font-weight: 600;")
+            .arg(anyLive ? QStringLiteral("#efeff1") : QStringLiteral("#92929d")));
+        it->quality->setEnabled(anyLive);
+        it->quality->setCursor(anyLive ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        it->quality->setVisible(it->card->isHovered() && anyLive);
+        for (const QString &url : streamer.urls) {
+            QPushButton *button = it->platformButtons.value(url, nullptr);
+            if (!button) continue;
+            const bool live = platformIsLive(url);
+            button->setEnabled(live);
+            button->setCursor(live ? Qt::PointingHandCursor : Qt::ArrowCursor);
+            button->setIcon(platformIcon(url, live));
+            button->setToolTip(live
+                ? platformLabel(url) + QStringLiteral(" — эфир идёт")
+                : platformLabel(url) + QStringLiteral(" — сейчас не в эфире"));
+            button->setStyleSheet(QStringLiteral(
+                "QPushButton#nasralPlatform { background: #1b1b20; border: 1px solid %1; border-radius: 5px; padding: 0; }"
+                "QPushButton#nasralPlatform:enabled:hover { background: #294333; border-color: #4ade80; }"
+                "QPushButton#nasralPlatform:disabled { background: #1b1b20; border: 1px solid #36363d; }")
+                .arg(live ? QStringLiteral("#22c55e") : QStringLiteral("#36363d")));
+            button->setVisible(it->card->isHovered());
+        }
+    }
+
+    void populateNasral() {
         if (!nasralExpanded_ || sidebarCollapsed_) {
             nasralPanel_->hide();
             nasralPanel_->updateGeometry();
@@ -2000,99 +2142,25 @@ private:
             return nasralStreamerIsLive(a) && !nasralStreamerIsLive(b);
         });
 
+        QStringList nextOrder;
         for (const NasralStreamer &streamer : eventStreamers) {
-            auto *personCard = new HoverFrame(nasralPanel_);
-            personCard->setObjectName(QStringLiteral("nasralPerson"));
-            personCard->setFixedHeight(48);
-            personCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            personCard->setStyleSheet(QStringLiteral("QFrame#nasralPerson { background: #202024; border: 1px solid #303036; border-radius: 6px; }"));
-            auto *personLayout = new QHBoxLayout(personCard);
-            personLayout->setContentsMargins(7, 4, 6, 4);
-            personLayout->setSpacing(5);
-
-            auto *avatar = new QLabel(personCard);
-            avatar->setFixedSize(32, 32);
-            avatar->setAlignment(Qt::AlignCenter);
-            avatar->setAttribute(Qt::WA_TransparentForMouseEvents);
-            const QPixmap avatarPixmap = nasralAvatar(streamer);
-            const bool anyLive = nasralStreamerIsLive(streamer);
-            avatar->setStyleSheet(QStringLiteral("background: #2a2a2e; border: 2px solid %1; border-radius: 16px; color: #c5c5ce; font-size: 12px; font-weight: 700;")
-                .arg(anyLive ? QStringLiteral("#22c55e") : QStringLiteral("#414149")));
-            if (!avatarPixmap.isNull()) {
-                const QPixmap displayAvatar = anyLive ? avatarPixmap : grayscalePixmap(avatarPixmap);
-                avatar->setPixmap(displayAvatar.scaled(28, 28, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            } else {
-                avatar->setText(streamer.name.left(1).toUpper());
-            }
-            personLayout->addWidget(avatar);
-            personCard->watchWidget(avatar);
-
-            auto *personName = new ElidedLabel(personCard);
-            personName->setMinimumWidth(0);
-            personName->setFullText(streamer.name);
-            personName->setStyleSheet(QStringLiteral("background: transparent; color: %1; font-size: 11px; font-weight: 600;")
-                .arg(anyLive ? QStringLiteral("#efeff1") : QStringLiteral("#92929d")));
-            personLayout->addWidget(personName, 1);
-            personCard->watchWidget(personName);
-
-            auto *quality = new QComboBox(personCard);
-            quality->setObjectName(QStringLiteral("cardQuality"));
-            quality->addItems(QUALITIES);
-            quality->setCurrentText(nasralQualities_.value(streamer.urls.first(), QStringLiteral("best")));
-            quality->setFixedSize(56, 20);
-            quality->setFocusPolicy(Qt::NoFocus);
-            quality->setCursor(anyLive ? Qt::PointingHandCursor : Qt::ArrowCursor);
-            quality->view()->setMinimumWidth(110);
-            personCard->setPopupWidget(quality->view());
-            personCard->watchWidget(quality->view());
-            quality->setEnabled(anyLive);
-            quality->setToolTip(QStringLiteral("Качество потока"));
-            quality->hide();
-            connect(quality, &QComboBox::currentTextChanged, this, [this, urls = streamer.urls](const QString &value) {
-                for (const QString &url : urls) nasralQualities_.insert(url, value);
-            });
-            personLayout->addWidget(quality);
-            personCard->watchWidget(quality);
-
-            QVector<QPushButton *> platformButtons;
-            for (const QString &url : streamer.urls) {
-                const bool live = platformIsLive(url);
-                auto *platformButton = new QPushButton(personCard);
-                platformButton->setObjectName(QStringLiteral("nasralPlatform"));
-                platformButton->setCursor(live ? Qt::PointingHandCursor : Qt::ArrowCursor);
-                platformButton->setFocusPolicy(Qt::NoFocus);
-                platformButton->setFixedSize(25, 22);
-                platformButton->setIcon(makeIcon(platformIconSvg(url, live), 16));
-                platformButton->setIconSize(QSize(16, 16));
-                platformButton->setEnabled(live);
-                QString platformTip = platformLabel(url);
-                if (live) platformTip += QStringLiteral(" — эфир идёт");
-                else if (!streamlinkSupports(url)) platformTip += QStringLiteral(" — Streamlink не поддерживает эту платформу");
-                else if (metadata_.value(url).statusKnown) platformTip += QStringLiteral(" — сейчас не в эфире");
-                else platformTip += QStringLiteral(" — проверка эфира");
-                platformButton->setToolTip(platformTip);
-                const QString border = live ? QStringLiteral("#22c55e") : QStringLiteral("#36363d");
-                platformButton->setStyleSheet(QStringLiteral(
-                    "QPushButton#nasralPlatform { background: #1b1b20; border: 1px solid %1; border-radius: 5px; padding: 0; }"
-                    "QPushButton#nasralPlatform:enabled:hover { background: #294333; border-color: #4ade80; }"
-                    "QPushButton#nasralPlatform:disabled { background: #1b1b20; border: 1px solid #36363d; }").arg(border));
-                platformButton->hide();
-                connect(platformButton, &QPushButton::clicked, this, [this, url, quality] {
-                    startStream(url, quality->currentText());
-                });
-                personLayout->addWidget(platformButton);
-                personCard->watchWidget(platformButton);
-                platformButtons.append(platformButton);
-            }
-
-            connect(personCard, &HoverFrame::hoverChanged, this, [quality, platformButtons, anyLive](bool hovered) {
-                quality->setVisible(hovered && anyLive);
-                for (QPushButton *button : platformButtons) button->setVisible(hovered);
-            });
-            nasralLayout_->addWidget(personCard);
+            nextOrder.append(streamer.name);
+            if (!nasralCardWidgets_.contains(streamer.name)) createNasralCard(streamer);
+            updateNasralCard(streamer);
         }
 
-        nasralLayout_->addStretch(1);
+        if (nextOrder != nasralCardOrder_) {
+            for (const QString &name : std::as_const(nasralCardOrder_)) {
+                const auto it = nasralCardWidgets_.constFind(name);
+                if (it != nasralCardWidgets_.cend() && it->card) nasralLayout_->removeWidget(it->card);
+            }
+            for (int i = 0; i < nextOrder.size(); ++i) {
+                const auto it = nasralCardWidgets_.constFind(nextOrder.at(i));
+                if (it != nasralCardWidgets_.cend() && it->card) nasralLayout_->insertWidget(i, it->card);
+            }
+            nasralCardOrder_ = nextOrder;
+        }
+
         nasralPanel_->show();
         nasralPanel_->updateGeometry();
         channelContainer_->updateGeometry();
@@ -3049,20 +3117,24 @@ private:
     }
     void syncBadgePosition() {
         if (!badge_ || !badge_->isVisible()) return;
+        if (!isActiveWindow() || !isVisible() || isMinimized()) {
+            hideBadge();
+            return;
+        }
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         const QPoint target(center.x() - 36, center.y() - 36);
         if (badge_->pos() != target) badge_->move(target);
     }
     void showPauseBadge() {
-        if (modalOpen_) return;
+        if (modalOpen_ || !isActiveWindow() || !isVisible() || isMinimized()) return;
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         badge_->showPersistent(SVG_PAUSE, center);
         badgeTimer_->start();
     }
     void showPlayFade() {
-        if (modalOpen_) return;
+        if (modalOpen_ || !isActiveWindow() || !isVisible() || isMinimized()) return;
         const QPoint center = badgeCenterGlobal();
         if (center.isNull()) return;
         badge_->showFade(SVG_PLAY, center, 450);
@@ -3145,6 +3217,8 @@ private:
     bool nasralExpanded_ = false;
     QHash<QString, QProcess *> nasralStatusProcesses_;
     QHash<QString, QString> nasralQualities_;
+    QHash<QString, NasralCardWidgets> nasralCardWidgets_;
+    QStringList nasralCardOrder_;
 
     TitleBar *titleBar_ = nullptr;
     QWidget *sidebar_ = nullptr;
@@ -3178,7 +3252,6 @@ private:
     VideoOverlay *overlay_ = nullptr;
     PlayPauseBadge *badge_ = nullptr;
     AddChannelModal *modal_ = nullptr;
-    QTimer *geoTimer_ = nullptr;
     QTimer *badgeTimer_ = nullptr;
     QTimer *statusTimer_ = nullptr;
     QPropertyAnimation *barAnimation_ = nullptr;
