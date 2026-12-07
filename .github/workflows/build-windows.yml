@@ -55,6 +55,11 @@ jobs:
           New-Item -ItemType Directory -Force runtime/vlc | Out-Null
           Get-ChildItem $source -Filter '*.dll' -File | Copy-Item -Destination runtime/vlc -Force
           Copy-Item (Join-Path $source 'plugins') runtime/vlc/plugins -Recurse -Force
+          foreach ($runtime in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
+            $runtimeFile = Get-ChildItem -Path $env:VCToolsRedistDir -Filter $runtime -File -Recurse | Where-Object { $_.FullName -match '\\\\x64\\\\' } | Select-Object -First 1
+            if (-not $runtimeFile) { throw "MSVC runtime file missing: $runtime" }
+            Copy-Item $runtimeFile.FullName (Join-Path runtime/vlc $runtime) -Force
+          }
           foreach ($folder in @('lua','gui','mux','stream_out','services_discovery','visualization','spu','text_renderer','control','keystore','video_splitter','meta_engine')) {
             $path = Join-Path runtime/vlc/plugins $folder
             if (Test-Path $path) { Remove-Item $path -Recurse -Force }
