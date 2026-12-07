@@ -1410,6 +1410,7 @@ protected:
                     }
                 });
             }
+        }
         QMainWindow::changeEvent(event);
     }
     void moveEvent(QMoveEvent *event) override {
@@ -1689,7 +1690,7 @@ private:
         connect(nasralHeader_, &QPushButton::clicked, this, [this] {
             nasralExpanded_ = !nasralExpanded_;
             updateNasralHeader();
-            if (nasralExpanded_ && !sidebarCollapsed_) {
+            if (nasralExpanded_) {
                 populateNasral();
                 refreshNasralStatuses();
             }
@@ -2154,8 +2155,8 @@ private:
             auto *platformButton = new QPushButton(personCard);
             platformButton->setObjectName(QStringLiteral("nasralPlatform"));
             platformButton->setFocusPolicy(Qt::NoFocus);
-            platformButton->setFixedSize(url.contains(QStringLiteral("goodgame.ru"), Qt::CaseInsensitive) ? 36 : 25, 22);
-            platformButton->setIconSize(QSize(32, 20));
+            platformButton->setFixedSize(url.contains(QStringLiteral("goodgame.ru"), Qt::CaseInsensitive) ? 38 : 30, 24);
+            platformButton->setIconSize(QSize(28, 18));
             platformButton->hide();
             connect(platformButton, &QPushButton::clicked, this, [this, url, quality = widgets.quality] {
                 if (platformIsLive(url)) startStream(url, quality->currentText());
@@ -2236,14 +2237,36 @@ private:
         if (it->spinner) it->spinner->setRunning(streamer.name == nasralCurrentStreamer_ && nasralQueueRunning_);
     }
 
-    void updateNasralCardForUrl(const QString &url) {
+    void updateNasralCardForUrl(const QString &url, bool resort = false) {
         const QString name = nasralStreamerForUrl(url);
         for (const NasralStreamer &streamer : nasralStreamers()) {
             if (streamer.name == name) {
+                if (!nasralCardWidgets_.contains(streamer.name)) createNasralCard(streamer);
                 updateNasralCard(streamer);
+                if (resort) reorderNasralCards();
                 return;
             }
         }
+    }
+
+    void reorderNasralCards() {
+        if (!nasralExpanded_) return;
+        QVector<NasralStreamer> eventStreamers = nasralStreamers();
+        std::stable_sort(eventStreamers.begin(), eventStreamers.end(), [this](const NasralStreamer &a, const NasralStreamer &b) {
+            return nasralStreamerIsLive(a) && !nasralStreamerIsLive(b);
+        });
+        QStringList nextOrder;
+        for (const NasralStreamer &streamer : eventStreamers) nextOrder.append(streamer.name);
+        if (nextOrder == nasralCardOrder_) return;
+        for (const QString &name : std::as_const(nasralCardOrder_)) {
+            const auto it = nasralCardWidgets_.constFind(name);
+            if (it != nasralCardWidgets_.cend() && it->card) nasralLayout_->removeWidget(it->card);
+        }
+        for (int i = 0; i < nextOrder.size(); ++i) {
+            const auto it = nasralCardWidgets_.constFind(nextOrder.at(i));
+            if (it != nasralCardWidgets_.cend() && it->card) nasralLayout_->insertWidget(i, it->card);
+        }
+        nasralCardOrder_ = nextOrder;
     }
 
     void populateNasral() {
@@ -2254,30 +2277,12 @@ private:
             return;
         }
 
-        QVector<NasralStreamer> eventStreamers = nasralStreamers();
-        std::stable_sort(eventStreamers.begin(), eventStreamers.end(), [this](const NasralStreamer &a, const NasralStreamer &b) {
-            return nasralStreamerIsLive(a) && !nasralStreamerIsLive(b);
-        });
-
-        QStringList nextOrder;
+        const QVector<NasralStreamer> eventStreamers = nasralStreamers();
         for (const NasralStreamer &streamer : eventStreamers) {
-            nextOrder.append(streamer.name);
             if (!nasralCardWidgets_.contains(streamer.name)) createNasralCard(streamer);
             updateNasralCard(streamer);
         }
-
-        if (nextOrder != nasralCardOrder_) {
-            for (const QString &name : std::as_const(nasralCardOrder_)) {
-                const auto it = nasralCardWidgets_.constFind(name);
-                if (it != nasralCardWidgets_.cend() && it->card) nasralLayout_->removeWidget(it->card);
-            }
-            for (int i = 0; i < nextOrder.size(); ++i) {
-                const auto it = nasralCardWidgets_.constFind(nextOrder.at(i));
-                if (it != nasralCardWidgets_.cend() && it->card) nasralLayout_->insertWidget(i, it->card);
-            }
-            nasralCardOrder_ = nextOrder;
-        }
-
+        reorderNasralCards();
         nasralPanel_->show();
         nasralPanel_->updateGeometry();
         channelContainer_->updateGeometry();
@@ -2350,7 +2355,8 @@ private:
 
     void applyStreamlinkStatus(const QString &url, bool live) {
         if (closing_) return;
-        ChannelMeta meta = metadata_.value(url);
+        const ChannelMeta oldMeta = metadata_.value(url);
+        ChannelMeta meta = oldMeta;
         meta.name = parseChannelName(url);
         meta.statusKnown = true;
         meta.isLive = live;
@@ -2381,7 +2387,7 @@ private:
         } else if (channelCards_.contains(url)) {
             channelCards_.value(url)->applyMetadata(meta);
         }
-        if (nasralExpanded_ && isNasralUrl(url)) populateNasral();
+        if (nasralExpanded_ && isNasralUrl(url)) updateNasralCardForUrl(url, !oldMeta.statusKnown || oldMeta.isLive != live);
         if (currentUrl_ == url) updateInfoBar();
         completeNasralStatusCheck(url);
     }
@@ -2667,6 +2673,7 @@ private:
                     meta.avatarCacheFresh = true;
                 }
             }
+            const ChannelMeta oldMeta = metadata_.value(url);
             metadata_.insert(url, meta);
             metadataInflight_.remove(url);
             if (streamlinkSupports(url) && !meta.statusKnown) {
@@ -2696,7 +2703,7 @@ private:
             } else if (channelCards_.contains(url)) {
                 channelCards_.value(url)->applyMetadata(meta);
             }
-            if (nasralExpanded_ && isNasralUrl(url)) populateNasral();
+            if (nasralExpanded_ && isNasralUrl(url)) updateNasralCardForUrl(url, meta.statusKnown && (!oldMeta.statusKnown || oldMeta.isLive != meta.isLive));
             if (meta.statusKnown) completeNasralStatusCheck(url);
             if (currentUrl_ == url) updateInfoBar();
         };
