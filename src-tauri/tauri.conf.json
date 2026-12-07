@@ -1,0 +1,41 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Streamlink Multistream",
+  "version": "0.2.0",
+  "identifier": "com.gamoda.streamlinkmultistream",
+  "build": {
+    "frontendDist": "../frontend"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Twitch VLC Viewer",
+        "width": 1280,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 540,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "shadow": false,
+        "backgroundColor": "#0e0e10"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "category": "Video",
+    "shortDescription": "Twitch, Kick and multistream viewer",
+    "longDescription": "A lightweight desktop stream viewer powered by Streamlink and VLC.",
+    "resources": [],
+    "icon": []
+  },
+  "plugins": {}
+}
