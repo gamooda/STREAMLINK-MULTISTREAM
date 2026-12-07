@@ -457,10 +457,10 @@ async function initialize() {
   }
   const startupError = await invoke("get_startup_error");
   if (startupError) toast(startupError);
-  await invoke("refresh_channels").catch(error => toast(String(error)));
   await syncVideoSurface();
   new ResizeObserver(() => syncVideoSurface()).observe($("#video-surface"));
   window.addEventListener("resize", syncVideoSurface);
+  invoke("refresh_channels").catch(error => toast(String(error)));
   setInterval(() => {
     invoke("refresh_channels").catch(() => {});
     if (state.nasralExpanded) invoke("refresh_nasral").catch(() => {});
