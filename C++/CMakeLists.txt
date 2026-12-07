@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Network Svg WebEngineCore WebEngineWidgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Network Svg)
 
 qt_add_executable(StreamlinkMultistream WIN32
     src/main.cpp
@@ -18,8 +18,6 @@ target_link_libraries(StreamlinkMultistream PRIVATE
     Qt6::Widgets
     Qt6::Network
     Qt6::Svg
-    Qt6::WebEngineCore
-    Qt6::WebEngineWidgets
     user32
 )
 
