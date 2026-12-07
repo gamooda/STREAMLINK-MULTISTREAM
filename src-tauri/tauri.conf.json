@@ -30,12 +30,16 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "category": "Video",
     "shortDescription": "Twitch, Kick and multistream viewer",
     "longDescription": "A lightweight desktop stream viewer powered by Streamlink and VLC.",
-    "resources": [],
-    "icon": []
+    "resources": [
+      "../runtime/vlc/**/*",
+      "../runtime/streamlink/**/*"
+    ]
   },
   "plugins": {}
 }
