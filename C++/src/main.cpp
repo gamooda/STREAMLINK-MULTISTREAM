@@ -479,6 +479,9 @@ public:
         widget->installEventFilter(this);
         widget->setMouseTracking(true);
     }
+    void setPopupWidget(QWidget *widget) {
+        popupWidget_ = widget;
+    }
 signals:
     void hoverChanged(bool hovered);
 protected:
@@ -506,10 +509,15 @@ private:
     }
     void deferHoverCheck() {
         QTimer::singleShot(0, this, [this] {
+            if (popupWidget_ && popupWidget_->isVisible()) {
+                setHovered(true);
+                return;
+            }
             const QPoint position = mapFromGlobal(QCursor::pos());
             setHovered(rect().contains(position));
         });
     }
+    QPointer<QWidget> popupWidget_;
     bool hovered_ = false;
 };
 
@@ -1639,7 +1647,6 @@ private:
         channelLayout_->setContentsMargins(6, 4, 6, 4);
         channelLayout_->setSpacing(6);
         channelLayout_->setSizeConstraint(QLayout::SetMinimumSize);
-        channelLayout_->setAlignment(Qt::AlignTop);
 
         nasralHeader_ = new QPushButton(channelContainer_);
         nasralHeader_->setObjectName(QStringLiteral("nasralHeader"));
@@ -2036,6 +2043,7 @@ private:
             quality->setFocusPolicy(Qt::NoFocus);
             quality->setCursor(anyLive ? Qt::PointingHandCursor : Qt::ArrowCursor);
             quality->view()->setMinimumWidth(110);
+            personCard->setPopupWidget(quality->view());
             quality->setEnabled(anyLive);
             quality->setToolTip(QStringLiteral("Качество потока"));
             quality->hide();
@@ -2056,9 +2064,12 @@ private:
                 platformButton->setIcon(makeIcon(platformIconSvg(url, live), 16));
                 platformButton->setIconSize(QSize(16, 16));
                 platformButton->setEnabled(live);
-                platformButton->setToolTip(live
-                    ? platformLabel(url) + QStringLiteral(" — эфир идёт")
-                    : platformLabel(url) + QStringLiteral(" — сейчас не в эфире"));
+                QString platformTip = platformLabel(url);
+                if (live) platformTip += QStringLiteral(" — эфир идёт");
+                else if (!streamlinkSupports(url)) platformTip += QStringLiteral(" — Streamlink не поддерживает эту платформу");
+                else if (metadata_.value(url).statusKnown) platformTip += QStringLiteral(" — сейчас не в эфире");
+                else platformTip += QStringLiteral(" — проверка эфира");
+                platformButton->setToolTip(platformTip);
                 const QString border = live ? QStringLiteral("#22c55e") : QStringLiteral("#36363d");
                 platformButton->setStyleSheet(QStringLiteral(
                     "QPushButton#nasralPlatform { background: #1b1b20; border: 1px solid %1; border-radius: 5px; padding: 0; }"
