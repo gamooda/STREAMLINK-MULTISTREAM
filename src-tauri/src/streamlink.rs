@@ -4,21 +4,27 @@ use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 pub fn find_executable(directory: &Path) -> Option<PathBuf> {
-    let root = directory.join("tools").join("streamlink");
-    let candidates = [
-        root.join("streamlink.exe"),
-        root.join("streamlinkw.exe"),
-        root.join("bin").join("streamlink.exe")
+    let roots = [
+        directory.join("resources").join("streamlink"),
+        directory.join("tools").join("streamlink"),
+        directory.to_path_buf()
     ];
-    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
-        return Some(found);
-    }
-    if let Ok(entries) = std::fs::read_dir(&root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(found) = find_recursive(&path) {
-                    return Some(found);
+    for root in roots {
+        let candidates = [
+            root.join("streamlink.exe"),
+            root.join("streamlinkw.exe"),
+            root.join("bin").join("streamlink.exe")
+        ];
+        if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+            return Some(found);
+        }
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Some(found) = find_recursive(&path) {
+                        return Some(found);
+                    }
                 }
             }
         }
