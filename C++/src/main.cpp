@@ -3121,7 +3121,10 @@ private:
         return videoContainer_->mapToGlobal(videoContainer_->rect().center());
     }
     void syncBadgePosition() {
-        if (!badge_ || !badge_->isVisible()) return;
+        if (!badge_ || !badge_->isVisible()) {
+            if (badgeTimer_) badgeTimer_->stop();
+            return;
+        }
         if (!isActiveWindow() || !isVisible() || isMinimized()) {
             hideBadge();
             return;
@@ -3146,6 +3149,7 @@ private:
         badgeTimer_->start();
     }
     void hideBadge() {
+        if (badgeTimer_) badgeTimer_->stop();
         if (badge_) badge_->hideNow();
     }
 
