@@ -21,6 +21,8 @@ pub struct ChannelMeta {
     #[serde(default)]
     pub avatar_data: String,
     #[serde(default)]
+    pub avatar_cache_fresh: bool,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub category: String,
