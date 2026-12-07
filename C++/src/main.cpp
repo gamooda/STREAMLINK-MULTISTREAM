@@ -2411,7 +2411,7 @@ private:
             });
             return;
         }
-        meta.statusKnown = true;
+        meta.statusKnown = false;
         finishMetadata(url, meta);
     }
 
