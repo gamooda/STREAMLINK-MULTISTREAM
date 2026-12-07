@@ -26,6 +26,7 @@ const TWITCH_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 
 struct AppState {
     directory: PathBuf,
+    install_directory: PathBuf,
     channels: Mutex<Vec<ChannelEntry>>,
     metadata: Mutex<HashMap<String, ChannelMeta>>,
     native_video: Mutex<Option<NativeVideo>>,
@@ -34,6 +35,7 @@ struct AppState {
     client: Client,
     session: AtomicU64,
     volume: AtomicU8,
+    paused: AtomicBool,
     nasral_running: AtomicBool
 }
 
@@ -46,8 +48,10 @@ impl AppState {
             .redirect(reqwest::redirect::Policy::limited(8))
             .build()
             .unwrap_or_else(|_| Client::new());
+        let install_directory = std::env::current_exe().ok().and_then(|path| path.parent().map(PathBuf::from)).unwrap_or_else(|| directory.clone());
         Self {
             directory,
+            install_directory,
             channels: Mutex::new(channels),
             metadata: Mutex::new(HashMap::new()),
             native_video: Mutex::new(None),
@@ -56,6 +60,7 @@ impl AppState {
             client,
             session: AtomicU64::new(0),
             volume: AtomicU8::new(80),
+            paused: AtomicBool::new(false),
             nasral_running: AtomicBool::new(false)
         }
     }
@@ -180,7 +185,7 @@ async fn fetch_twitch(client: &Client, directory: &std::path::Path, url: &str, m
         meta.status_known = true;
     }
 
-    if meta.avatar_data.is_empty() && !meta.avatar_url.is_empty() {
+    if !meta.avatar_cache_fresh && !meta.avatar_url.is_empty() {
         fetch_avatar(client, directory, url, &meta.avatar_url, false, &mut meta).await;
     }
     meta
@@ -270,7 +275,7 @@ async fn fetch_kick(client: &Client, directory: &std::path::Path, url: &str, mut
     if meta.avatar_url.is_empty() {
         meta.avatar_url = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
     }
-    if meta.avatar_data.is_empty() {
+    if !meta.avatar_cache_fresh {
         fetch_avatar(client, directory, url, &meta.avatar_url, true, &mut meta).await;
     }
     if !meta.status_known {
@@ -286,14 +291,20 @@ async fn fetch_avatar(client: &Client, directory: &std::path::Path, channel_url:
     if kick {
         request = request.header(REFERER, "https://kick.com/").header(ORIGIN, "https://kick.com");
     }
-    let bytes = request.send().await.ok().and_then(|response| async { response.bytes().await.ok() }.await);
-    let mut content = bytes.map(|bytes| bytes.to_vec()).unwrap_or_default();
+    let mut content = match request.send().await {
+        Ok(response) => response.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+        Err(_) => Vec::new()
+    };
     if content.is_empty() || image_mime(&content).is_none() {
         let proxy = format!("https://images.weserv.nl/?url={}&output=png", url::form_urlencoded::byte_serialize(avatar_url.as_bytes()).collect::<String>());
-        content = client.get(proxy).header(ACCEPT, "image/png,image/*,*/*;q=0.8").send().await.ok().and_then(|response| futures_util::future::ready(response.bytes()).await.ok()).map(|bytes| bytes.to_vec()).unwrap_or_default();
+        content = match client.get(proxy).header(ACCEPT, "image/png,image/*,*/*;q=0.8").send().await {
+            Ok(response) => response.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+            Err(_) => Vec::new()
+        };
     }
     if let Some(mime) = image_mime(&content) {
         meta.avatar_data = image_data_uri(&content, mime);
+        meta.avatar_cache_fresh = true;
         save_cached_avatar(directory, channel_url, avatar_url, &content);
     }
 }
@@ -423,7 +434,8 @@ async fn start_stream(url: String, quality: String, state: State<'_, Arc<AppStat
     if let Some(video) = state.native_video.lock().unwrap_or_else(|error| error.into_inner()).as_ref() {
         video.set_visible(false);
     }
-    let stream_url = streamlink::resolve(&state.directory, &url, &quality).await?;
+    state.paused.store(false, Ordering::Release);
+    let stream_url = streamlink::resolve(&state.install_directory, &url, &quality).await?;
     if state.session.load(Ordering::Acquire) != session {
         return Ok(());
     }
@@ -493,6 +505,7 @@ async fn start_stream(url: String, quality: String, state: State<'_, Arc<AppStat
 #[tauri::command]
 fn stop_stream(state: State<'_, Arc<AppState>>, app: AppHandle) {
     state.session.fetch_add(1, Ordering::AcqRel);
+    state.paused.store(false, Ordering::Release);
     if let Some(mut player) = state.vlc.lock().unwrap_or_else(|error| error.into_inner()).as_mut() {
         player.stop();
     }
@@ -504,12 +517,11 @@ fn stop_stream(state: State<'_, Arc<AppState>>, app: AppHandle) {
 
 #[tauri::command]
 fn toggle_pause(state: State<'_, Arc<AppState>>, app: AppHandle) -> Result<bool, String> {
-    let current = app.state::<Arc<AppState>>();
-    let session = current.session.load(Ordering::Acquire);
+    let session = state.session.load(Ordering::Acquire);
     if session == 0 {
         return Err("Поток ещё не запущен.".to_string());
     }
-    let paused = PAUSED.fetch_xor(true, Ordering::AcqRel) ^ true;
+    let paused = !state.paused.fetch_xor(true, Ordering::AcqRel);
     if let Some(mut player) = state.vlc.lock().unwrap_or_else(|error| error.into_inner()).as_mut() {
         player.pause(paused);
     } else {
@@ -519,7 +531,6 @@ fn toggle_pause(state: State<'_, Arc<AppState>>, app: AppHandle) -> Result<bool,
     Ok(paused)
 }
 
-static PAUSED: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 fn set_volume(value: u8, state: State<'_, Arc<AppState>>) -> u8 {
@@ -598,7 +609,7 @@ pub fn run() {
                 Ok(video) => {
                     let hwnd = video.hwnd();
                     *setup_state.native_video.lock().unwrap_or_else(|error| error.into_inner()) = Some(video);
-                    match VlcPlayer::create(&directory, hwnd, setup_state.volume.load(Ordering::Acquire)) {
+                    match VlcPlayer::create(&setup_state.install_directory, hwnd, setup_state.volume.load(Ordering::Acquire)) {
                         Ok(player) => {
                             *setup_state.vlc.lock().unwrap_or_else(|error| error.into_inner()) = Some(player);
                         }
