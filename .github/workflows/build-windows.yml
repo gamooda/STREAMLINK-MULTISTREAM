@@ -28,7 +28,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          archives: qtbase qtsvg
+          archives: qtbase qtsvg qtimageformats
           cache: true
 
       - name: Download VLC runtime
@@ -157,9 +157,9 @@ jobs:
           if (-not $streamlinkPackage) { throw 'Streamlink Python package directory not found' }
           $streamlinkPlugins = Join-Path $streamlinkPackage.FullName 'plugins'
           Get-ChildItem -Path $streamlinkPlugins -File -Filter '*.py' | Where-Object {
-            $_.Name -notin @('__init__.py', 'twitch.py', 'kick.py') -and $_.Name -notmatch '^_[^.]'
+            $_.Name -notin @('__init__.py', 'twitch.py', 'kick.py', 'goodgame.py', 'vkvideolive.py') -and $_.Name -notmatch '^_[^.]'
           } | Remove-Item -Force
-          foreach ($requiredModule in @('__init__.py', 'twitch.py', 'kick.py')) {
+          foreach ($requiredModule in @('__init__.py', 'twitch.py', 'kick.py', 'goodgame.py', 'vkvideolive.py')) {
             if (-not (Test-Path (Join-Path $streamlinkPlugins $requiredModule))) { throw "Required Streamlink plugin module is missing: $requiredModule" }
           }
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
