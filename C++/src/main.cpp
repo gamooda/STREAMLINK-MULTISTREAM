@@ -2044,6 +2044,7 @@ private:
             quality->setCursor(anyLive ? Qt::PointingHandCursor : Qt::ArrowCursor);
             quality->view()->setMinimumWidth(110);
             personCard->setPopupWidget(quality->view());
+            personCard->watchWidget(quality->view());
             quality->setEnabled(anyLive);
             quality->setToolTip(QStringLiteral("Качество потока"));
             quality->hide();
@@ -2480,8 +2481,6 @@ private:
                     meta.avatarCacheFresh = true;
                 }
             }
-            const bool oldStatusKnown = metadata_.contains(url) && metadata_.value(url).statusKnown;
-            const bool oldLive = metadata_.contains(url) && metadata_.value(url).isLive;
             metadata_.insert(url, meta);
             metadataInflight_.remove(url);
             if (streamlinkSupports(url) && !meta.statusKnown) {
