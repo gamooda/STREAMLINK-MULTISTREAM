@@ -13,6 +13,12 @@ qt_add_executable(StreamlinkMultistream WIN32
     src/main.cpp
 )
 
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../event-nasral.png" PROPERTIES QT_RESOURCE_ALIAS "event-nasral.png")
+qt_add_resources(StreamlinkMultistream "nasral_resources"
+    PREFIX "/"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../event-nasral.png"
+)
+
 target_link_libraries(StreamlinkMultistream PRIVATE
     Qt6::Core
     Qt6::Widgets
