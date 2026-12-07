@@ -961,65 +961,12 @@ private:
     QLineEdit *input_ = nullptr;
 };
 
-class PlayPauseBadge : public QWidget {
-    Q_OBJECT
-public:
-    explicit PlayPauseBadge(QWidget *owner = nullptr) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus) {
-        setAttribute(Qt::WA_TranslucentBackground, true);
-        setAttribute(Qt::WA_ShowWithoutActivating, true);
-        setAttribute(Qt::WA_NoSystemBackground, true);
-        setAttribute(Qt::WA_NativeWindow, true);
-        setFixedSize(72, 72);
-        animation_ = new QPropertyAnimation(this, "windowOpacity", this);
-        animation_->setEasingCurve(QEasingCurve::OutCubic);
-        connect(animation_, &QPropertyAnimation::finished, this, &QWidget::hide);
-    }
-    void showPersistent(const QString &svg, const QPoint &center) {
-        animation_->stop();
-        iconSvg_ = svg;
-        move(center.x() - 36, center.y() - 36);
-        setWindowOpacity(1.0);
-        update();
-        show();
-        raise();
-    }
-    void showFade(const QString &svg, const QPoint &center, int duration = 450) {
-        animation_->stop();
-        iconSvg_ = svg;
-        move(center.x() - 36, center.y() - 36);
-        setWindowOpacity(1.0);
-        update();
-        show();
-        raise();
-        animation_->setDuration(duration);
-        animation_->setStartValue(1.0);
-        animation_->setEndValue(0.0);
-        animation_->start();
-    }
-    void hideNow() {
-        animation_->stop();
-        hide();
-    }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        if (iconSvg_.isEmpty()) return;
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(QColor(24, 24, 27, 199));
-        painter.setPen(Qt::NoPen);
-        painter.drawEllipse(0, 0, 72, 72);
-        QSvgRenderer renderer(iconSvg_.toUtf8());
-        renderer.render(&painter, QRect(21, 21, 30, 30));
-    }
-private:
-    QString iconSvg_;
-    QPropertyAnimation *animation_ = nullptr;
-};
-
 class VideoOverlay : public QWidget {
     Q_OBJECT
+    Q_PROPERTY(qreal badgeOpacity READ badgeOpacity WRITE setBadgeOpacity)
 public:
-    explicit VideoOverlay(QWidget *owner = nullptr) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus) {
+    explicit VideoOverlay(QWidget *owner = nullptr) : QWidget(owner, Qt::Widget) {
+        setAttribute(Qt::WA_NativeWindow, true);
         setAttribute(Qt::WA_TranslucentBackground, true);
         setAttribute(Qt::WA_ShowWithoutActivating, true);
         setAttribute(Qt::WA_NoSystemBackground, true);
@@ -1030,6 +977,14 @@ public:
         clickTimer_->setSingleShot(true);
         clickTimer_->setInterval(QApplication::doubleClickInterval());
         connect(clickTimer_, &QTimer::timeout, this, &VideoOverlay::clicked);
+        badgeAnimation_ = new QPropertyAnimation(this, "badgeOpacity", this);
+        badgeAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(badgeAnimation_, &QPropertyAnimation::finished, this, [this] {
+            if (!badgePersistent_) {
+                badgeSvg_.clear();
+                update();
+            }
+        });
     }
     QString state() const { return state_; }
     void setState(const QString &state, const QString &text = {}) {
@@ -1037,6 +992,27 @@ public:
         text_ = text;
         if (state_ == QStringLiteral("loading")) timer_->start();
         else timer_->stop();
+        if (state_ != QStringLiteral("playing")) clearBadge();
+        update();
+    }
+    void showBadge(const QString &svg, bool persistent, int duration = 450) {
+        badgeAnimation_->stop();
+        badgeSvg_ = svg;
+        badgePersistent_ = persistent;
+        setBadgeOpacity(1.0);
+        update();
+        if (!persistent) {
+            badgeAnimation_->setDuration(duration);
+            badgeAnimation_->setStartValue(1.0);
+            badgeAnimation_->setEndValue(0.0);
+            badgeAnimation_->start();
+        }
+    }
+    void clearBadge() {
+        badgeAnimation_->stop();
+        badgeSvg_.clear();
+        badgePersistent_ = false;
+        setBadgeOpacity(0.0);
         update();
     }
 
@@ -1105,8 +1081,28 @@ protected:
             painter.setPen(QColor(173, 173, 184));
             painter.drawText(rect().adjusted(24, 24, -24, -24), Qt::AlignCenter | Qt::TextWordWrap, QStringLiteral("Выберите канал для просмотра"));
         }
+        if (!badgeSvg_.isEmpty() && badgeOpacity_ > 0.0 && state_ == QStringLiteral("playing")) {
+            painter.save();
+            painter.setOpacity(badgeOpacity_);
+            const QRectF circle((width() - 72) / 2.0, (height() - 72) / 2.0, 72, 72);
+            painter.setBrush(QColor(24, 24, 27, 199));
+            painter.setPen(Qt::NoPen);
+            painter.drawEllipse(circle);
+            QSvgRenderer renderer(badgeSvg_.toUtf8());
+            renderer.render(&painter, QRectF(circle.x() + 21, circle.y() + 21, 30, 30));
+            painter.restore();
+        }
     }
 private:
+    qreal badgeOpacity() const { return badgeOpacity_; }
+    void setBadgeOpacity(qreal opacity) {
+        badgeOpacity_ = qBound(0.0, opacity, 1.0);
+        update();
+    }
+    QString badgeSvg_;
+    qreal badgeOpacity_ = 0.0;
+    bool badgePersistent_ = false;
+    QPropertyAnimation *badgeAnimation_ = nullptr;
     QString state_;
     QString text_;
     int angle_ = 0;
@@ -1304,21 +1300,16 @@ public:
         buildUi();
         setStyleSheet(APP_STYLE);
         populateChannels();
-        overlay_ = new VideoOverlay(this);
+        overlay_ = new VideoOverlay(videoFrame_);
         overlay_->setState(QStringLiteral("idle"), QStringLiteral("Выберите канал для просмотра"));
         connect(overlay_, &VideoOverlay::clicked, this, [this] { onOverlayClicked(); });
         connect(overlay_, &VideoOverlay::doubleClicked, this, [this] { onOverlayDoubleClicked(); });
-        badge_ = new PlayPauseBadge(this);
         modal_ = new AddChannelModal(this);
         modal_->hide();
         connect(modal_, &AddChannelModal::submitted, this, [this](const QString &raw) { addChannelFromUrl(raw); closeAddModal(); });
         connect(modal_, &AddChannelModal::cancelled, this, [this] { closeAddModal(); });
         qApp->installEventFilter(this);
         videoFrame_->installEventFilter(this);
-        videoContainer_->installEventFilter(this);
-        badgeTimer_ = new QTimer(this);
-        badgeTimer_->setInterval(50);
-        connect(badgeTimer_, &QTimer::timeout, this, [this] { syncBadgePosition(); });
         barAnimation_ = new QPropertyAnimation(controlBar_, "maximumHeight", this);
         barAnimation_->setDuration(220);
         barAnimation_->setEasingCurve(QEasingCurve::OutCubic);
@@ -1366,7 +1357,7 @@ protected:
                 QTimer::singleShot(0, this, [this] {
                     if (!fullscreenRestorePending_) restoreToAvailableWorkArea();
                     updateOverlayGeometry();
-                    syncBadgePosition();
+                    
                     if (modalOpen_) {
                         syncModalGeometry();
                         if (!modal_->isVisible()) {
@@ -1377,29 +1368,17 @@ protected:
                     }
                 });
             }
-        } else if (event->type() == QEvent::ActivationChange) {
-            if (!isActiveWindow()) {
-                if (overlay_ && overlay_->isVisible()) overlay_->hide();
-                hideBadge();
-            } else {
-                QTimer::singleShot(0, this, [this] {
-                    updateOverlayGeometry();
-                    syncBadgePosition();
-                    if (paused_ && !currentUrl_.isEmpty()) showPauseBadge();
-                });
-            }
-        }
         QMainWindow::changeEvent(event);
     }
     void moveEvent(QMoveEvent *event) override {
         QMainWindow::moveEvent(event);
         if (modalOpen_) syncModalGeometry();
-        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry();  });
     }
     void resizeEvent(QResizeEvent *event) override {
         QMainWindow::resizeEvent(event);
         if (modalOpen_) syncModalGeometry();
-        QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); syncBadgePosition(); });
+        QTimer::singleShot(0, this, [this] { updateOverlayGeometry();  });
     }
     bool eventFilter(QObject *object, QEvent *event) override {
         const QEvent::Type type = event->type();
@@ -1429,11 +1408,8 @@ protected:
                     }
                 }
             }
-        } else if (object == videoContainer_ && (type == QEvent::Resize || type == QEvent::Move || type == QEvent::Show)) {
-            QTimer::singleShot(0, this, [this] {
-                updateOverlayGeometry();
-                syncBadgePosition();
-            });
+        } else if (object == videoFrame_ && (type == QEvent::Resize || type == QEvent::Show || type == QEvent::WinIdChange)) {
+            QTimer::singleShot(0, this, [this] { updateOverlayGeometry(); });
         } else if (type == QEvent::MouseButtonDblClick && object == videoFrame_ && canToggleFullscreen()) {
             toggleFullscreen();
             return true;
@@ -1447,7 +1423,6 @@ protected:
     void closeEvent(QCloseEvent *event) override {
         closing_ = true;
         ++sessionId_;
-        if (badgeTimer_) badgeTimer_->stop();
         if (statusTimer_) statusTimer_->stop();
         hideBadge();
         killCurrentResolver();
@@ -1469,8 +1444,7 @@ protected:
                 if (worker) worker->shutdown();
             }, Qt::QueuedConnection);
         }
-        if (overlay_) overlay_->close();
-        if (badge_) badge_->close();
+        if (overlay_) overlay_->hide();
         QMainWindow::closeEvent(event);
     }
 
@@ -3085,7 +3059,7 @@ private:
                     if (fullscreenMode_ || closing_) return;
                     if (videoFrame_) videoFrame_->update();
                     updateOverlayGeometry();
-                    syncBadgePosition();
+                    
                     if (modalOpen_) syncModalGeometry();
                 });
             });
@@ -3093,64 +3067,36 @@ private:
         QTimer::singleShot(50, this, [this] {
             if (!fullscreenRestorePending_) {
                 updateOverlayGeometry();
-                syncBadgePosition();
+                
             }
         });
     }
 
     void updateOverlayGeometry() {
-        if (!overlay_) return;
-        if (modalOpen_ || overlay_->state().isEmpty()) {
+        if (!overlay_ || !videoFrame_) return;
+        if (modalOpen_ || isMinimized() || !isVisible() || videoFrame_->width() <= 0 || videoFrame_->height() <= 0) {
             if (overlay_->isVisible()) overlay_->hide();
             return;
         }
-        if (overlay_->parentWidget() == nullptr) return;
-        if (isMinimized() || !isVisible() || videoContainer_->width() <= 0 || videoContainer_->height() <= 0) {
-            if (overlay_->isVisible()) overlay_->hide();
-            return;
-        }
-        const QPoint global = videoContainer_->mapToGlobal(QPoint(0, 0));
-        const QRect geometry(global, videoContainer_->size());
-        if (overlay_->geometry() != geometry) overlay_->setGeometry(geometry);
+        if (overlay_->geometry() != videoFrame_->rect()) overlay_->setGeometry(videoFrame_->rect());
         if (!overlay_->isVisible()) overlay_->show();
         overlay_->raise();
     }
 
-    QPoint badgeCenterGlobal() const {
-        if (!videoContainer_ || videoContainer_->width() <= 0 || videoContainer_->height() <= 0) return {};
-        return videoContainer_->mapToGlobal(videoContainer_->rect().center());
-    }
-    void syncBadgePosition() {
-        if (!badge_ || !badge_->isVisible()) {
-            if (badgeTimer_) badgeTimer_->stop();
-            return;
-        }
-        if (!isActiveWindow() || !isVisible() || isMinimized()) {
-            hideBadge();
-            return;
-        }
-        const QPoint center = badgeCenterGlobal();
-        if (center.isNull()) return;
-        const QPoint target(center.x() - 36, center.y() - 36);
-        if (badge_->pos() != target) badge_->move(target);
-    }
     void showPauseBadge() {
-        if (modalOpen_ || !isActiveWindow() || !isVisible() || isMinimized()) return;
-        const QPoint center = badgeCenterGlobal();
-        if (center.isNull()) return;
-        badge_->showPersistent(SVG_PAUSE, center);
-        badgeTimer_->start();
+        if (modalOpen_ || !overlay_ || !playbackStarted_) return;
+        overlay_->showBadge(SVG_PAUSE, true);
+        overlay_->raise();
     }
+
     void showPlayFade() {
-        if (modalOpen_ || !isActiveWindow() || !isVisible() || isMinimized()) return;
-        const QPoint center = badgeCenterGlobal();
-        if (center.isNull()) return;
-        badge_->showFade(SVG_PLAY, center, 450);
-        badgeTimer_->start();
+        if (modalOpen_ || !overlay_ || !playbackStarted_) return;
+        overlay_->showBadge(SVG_PLAY, false, 450);
+        overlay_->raise();
     }
+
     void hideBadge() {
-        if (badgeTimer_) badgeTimer_->stop();
-        if (badge_) badge_->hideNow();
+        if (overlay_) overlay_->clearBadge();
     }
 
     void animateControls(bool show) {
@@ -3259,9 +3205,7 @@ private:
     QSlider *volumeSlider_ = nullptr;
     QPushButton *fullscreenButton_ = nullptr;
     VideoOverlay *overlay_ = nullptr;
-    PlayPauseBadge *badge_ = nullptr;
     AddChannelModal *modal_ = nullptr;
-    QTimer *badgeTimer_ = nullptr;
     QTimer *statusTimer_ = nullptr;
     QPropertyAnimation *barAnimation_ = nullptr;
     QVariantAnimation *sidebarAnimation_ = nullptr;
