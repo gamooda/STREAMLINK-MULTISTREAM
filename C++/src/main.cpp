@@ -1837,7 +1837,6 @@ private:
                 const QString host = QUrl(url).host().toLower();
                 if (host.contains(QStringLiteral("twitch.tv")) || host.contains(QStringLiteral("kick.com"))) {
                     requestMetadata(url);
-                    if (host.contains(QStringLiteral("kick.com")) && (!metadata_.contains(url) || !metadata_.value(url).statusKnown)) requestStreamlinkStatus(url);
                 } else if (streamlinkSupports(url)) {
                     requestStreamlinkStatus(url);
                 }
@@ -1946,11 +1945,19 @@ private:
                     else if (metadata_.value(url).statusKnown) tip += QStringLiteral(" — сейчас не в эфире");
                     else tip += QStringLiteral(" — проверка эфира");
                     platformButton->setToolTip(tip);
+                    QString brandColor = QStringLiteral("#a0a0aa");
+                    const QString host = QUrl(url).host().toLower();
+                    if (host.contains(QStringLiteral("twitch.tv"))) brandColor = QStringLiteral("#b28aff");
+                    else if (host.contains(QStringLiteral("kick.com"))) brandColor = QStringLiteral("#53fc18");
+                    else if (host.contains(QStringLiteral("vkvideo")) || host.contains(QStringLiteral("vkplay"))) brandColor = QStringLiteral("#4d9fff");
+                    else if (host.contains(QStringLiteral("goodgame.ru"))) brandColor = QStringLiteral("#ff955c");
+                    if (!live) brandColor = QStringLiteral("#62626c");
                     platformButton->setStyleSheet(QStringLiteral(
-                        "QPushButton#nasralPlatform { background: #25252a; color: #777781; border: 1px solid #414149; border-radius: 5px; padding: 0; font-size: 9px; font-weight: 800; }"
-                        "QPushButton#nasralPlatform:enabled { background: #202b24; color: #e3f8e9; border: 1px solid #22c55e; }"
+                        "QPushButton#nasralPlatform { background: #25252a; color: %1; border: 1px solid %2; border-radius: 5px; padding: 0; font-size: 9px; font-weight: 800; }"
+                        "QPushButton#nasralPlatform:enabled { background: #202b24; border: 1px solid #22c55e; }"
                         "QPushButton#nasralPlatform:enabled:hover { background: #294333; border-color: #4ade80; }"
-                        "QPushButton#nasralPlatform:disabled { background: #1b1b20; color: #62626c; border: 1px solid #36363d; }"));
+                        "QPushButton#nasralPlatform:disabled { background: #1b1b20; border: 1px solid #36363d; }")
+                        .arg(brandColor, live ? QStringLiteral("#22c55e") : QStringLiteral("#36363d")));
                     connect(platformButton, &QPushButton::clicked, this, [this, url, quality] {
                         startStream(url, quality->currentText());
                     });
@@ -2339,7 +2346,7 @@ private:
             const bool oldLive = metadata_.contains(url) && metadata_.value(url).isLive;
             metadata_.insert(url, meta);
             metadataInflight_.remove(url);
-            if (url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive) && !meta.statusKnown) {
+            if (streamlinkSupports(url) && !meta.statusKnown) {
                 QTimer::singleShot(0, this, [this, url] { requestStreamlinkStatus(url); });
             }
             bool resorted = false;
@@ -2422,9 +2429,22 @@ private:
         meta.name = parseChannelName(url);
         loadCachedAvatar(url, meta);
         if (!meta.avatar32.isNull()) {
-            metadata_.insert(url, meta);
-            if (channelCards_.contains(url)) channelCards_.value(url)->applyMetadata(meta);
+            ChannelMeta displayMeta = metadata_.value(url);
+            displayMeta.name = meta.name;
+            displayMeta.avatarUrl = meta.avatarUrl;
+            displayMeta.cachedAvatarUrl = meta.cachedAvatarUrl;
+            displayMeta.avatar32 = meta.avatar32;
+            displayMeta.avatar36 = meta.avatar36;
+            displayMeta.avatarCacheFresh = meta.avatarCacheFresh;
+            metadata_.insert(url, displayMeta);
+            if (channelCards_.contains(url)) channelCards_.value(url)->applyMetadata(displayMeta);
             if (currentUrl_ == url) updateInfoBar();
+        }
+        if (url.contains(QStringLiteral("twitch.tv"), Qt::CaseInsensitive) || url.contains(QStringLiteral("kick.com"), Qt::CaseInsensitive)) {
+            meta.statusKnown = false;
+            meta.isLive = false;
+            meta.title.clear();
+            meta.category.clear();
         }
         if (url.contains(QStringLiteral("twitch.tv"), Qt::CaseInsensitive)) {
             QJsonObject payload;
