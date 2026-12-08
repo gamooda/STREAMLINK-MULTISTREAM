@@ -4,7 +4,7 @@ const emit = window.__TAURI__.event.emit;
 const $ = id => document.getElementById(id);
 let lastVolume = 80;
 let clickTimer = 0;
-let controlsTimer = 0;
+let leaveTimer = 0;
 let currentVolume = 80;
 function setVolumeIcon(value) {
   const icon = $("overlay-volume-icon");
@@ -27,12 +27,18 @@ function setPaused(paused) {
   $("overlay-play").setAttribute("aria-label", paused ? "Продолжить" : "Пауза");
 }
 function showControls() {
-  $("overlay-controls").classList.remove("controls-hidden");
-  if (controlsTimer) clearTimeout(controlsTimer);
-  controlsTimer = setTimeout(() => {
-    $("overlay-controls").classList.add("controls-hidden");
-    controlsTimer = 0;
-  }, 3000);
+  if (leaveTimer) {
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
+  }
+  $("overlay-root").classList.add("hover-active");
+}
+function hideControls() {
+  if (leaveTimer) clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => {
+    $("overlay-root").classList.remove("hover-active");
+    leaveTimer = 0;
+  }, 120);
 }
 function updateInfo(info) {
   if (!info) return;
@@ -45,6 +51,10 @@ function updateInfo(info) {
 }
 $("overlay-root").addEventListener("pointermove", showControls);
 $("overlay-root").addEventListener("pointerenter", showControls);
+$("overlay-root").addEventListener("pointerleave", hideControls);
+$("overlay-root").addEventListener("mousemove", showControls);
+$("overlay-root").addEventListener("mouseenter", showControls);
+$("overlay-root").addEventListener("mouseleave", hideControls);
 $("overlay-root").addEventListener("click", event => {
   if (event.target.closest("button,select,input")) return;
   if (clickTimer) clearTimeout(clickTimer);

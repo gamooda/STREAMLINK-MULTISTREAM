@@ -24,7 +24,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
@@ -426,12 +426,14 @@ fn open_external(url: String) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn configure_player_overlay(window: &WebviewWindow) -> Result<(), String> {
+fn configure_player_overlay(window: &WebviewWindow, owner: &WebviewWindow) -> Result<(), String> {
     let handle = window.hwnd().map_err(|error| error.to_string())?;
+    let owner_handle = owner.hwnd().map_err(|error| error.to_string())?;
     let hwnd = handle.0 as HWND;
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize | WS_EX_TOOLWINDOW as isize);
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_handle.0 as isize);
         SetWindowPos(
             hwnd,
             null_mut(),
@@ -446,7 +448,7 @@ fn configure_player_overlay(window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn configure_player_overlay(_: &WebviewWindow) -> Result<(), String> {
+fn configure_player_overlay(_: &WebviewWindow, _: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
@@ -557,8 +559,9 @@ fn main() {
                 global_quality: Mutex::new(global_quality),
             });
             if let Some(overlay) = app.get_webview_window("player-overlay") {
-                overlay.set_always_on_top(true).map_err(|error| SetupError(error.to_string()))?;
-                configure_player_overlay(&overlay).map_err(SetupError)?;
+                let owner = app.get_webview_window("main").ok_or_else(|| SetupError("Главное окно не найдено".to_string()))?;
+                overlay.set_always_on_top(false).map_err(|error| SetupError(error.to_string()))?;
+                configure_player_overlay(&overlay, &owner).map_err(SetupError)?;
                 overlay.hide().map_err(|error| SetupError(error.to_string()))?;
             }
             backend::write_log(&app_dir, "Tauri setup completed");

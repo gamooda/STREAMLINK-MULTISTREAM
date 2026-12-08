@@ -7,7 +7,6 @@ const metadata = new Map();
 const channelCards = new Map();
 const nasralCards = new Map();
 let globalQuality = "best";
-let windowFocused = true;
 let channels = [];
 let nasral = [];
 let activeUrl = "";
@@ -669,7 +668,7 @@ async function updateVideoBounds() {
       y: Math.round(position.y + rect.top * windowScale),
       width: bounds.width,
       height: bounds.height,
-      visible: playbackReady && !!activeUrl && windowFocused && !document.hidden
+      visible: playbackReady && !!activeUrl && !document.hidden
     });
   } catch {}
 }
@@ -777,22 +776,6 @@ listen("player-overlay-quality-changed", event => {
   if (activeUrl) startStream(activeUrl, globalQuality);
 });
 listen("player-overlay-ready", updatePlayerOverlayInfo);
-listen("tauri://blur", () => {
-  windowFocused = false;
-  queueVideoBounds();
-});
-listen("tauri://focus", () => {
-  windowFocused = true;
-  queueVideoBounds();
-});
-window.addEventListener("focus", () => {
-  windowFocused = true;
-  queueVideoBounds();
-});
-window.addEventListener("blur", () => {
-  windowFocused = false;
-  queueVideoBounds();
-});
 document.addEventListener("visibilitychange", queueVideoBounds);
 listen("tauri://resize", queueVideoBounds);
 listen("tauri://move", queueVideoBounds);
