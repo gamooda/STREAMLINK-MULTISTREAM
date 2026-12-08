@@ -3,7 +3,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -43,6 +43,9 @@ impl VideoHost {
 
         let video_name = wide("StreamlinkMultistreamVideoHost");
         let overlay_name = wide("StreamlinkMultistreamVideoOverlay");
+        unsafe {
+            SetLastError(0);
+        }
         let video = unsafe {
             CreateWindowExW(
                 0,
@@ -63,6 +66,9 @@ impl VideoHost {
             return Err(format!("Не удалось создать видеоповерхность Windows: {}", unsafe { GetLastError() }));
         }
 
+        unsafe {
+            SetLastError(0);
+        }
         let overlay = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE,
@@ -80,14 +86,15 @@ impl VideoHost {
             )
         };
         if overlay.is_null() {
-            unsafe {
-                DestroyWindow(video);
-            }
-            return Err(format!("Не удалось создать слой управления видео: {}", unsafe { GetLastError() }));
+            return Ok(Self { video, overlay: null_mut() });
         }
 
-        unsafe {
-            SetLayeredWindowAttributes(overlay, 0, 1, LWA_ALPHA);
+        let layered = unsafe { SetLayeredWindowAttributes(overlay, 0, 1, LWA_ALPHA) };
+        if layered == 0 {
+            unsafe {
+                DestroyWindow(overlay);
+            }
+            return Ok(Self { video, overlay: null_mut() });
         }
 
         Ok(Self { video, overlay })
@@ -97,8 +104,12 @@ impl VideoHost {
         self.video
     }
 
+    pub fn has_overlay(&self) -> bool {
+        !self.overlay.is_null()
+    }
+
     pub fn set_bounds(&self, x: i32, y: i32, width: i32, height: i32) {
-        if self.video.is_null() || self.overlay.is_null() {
+        if self.video.is_null() {
             return;
         }
         if width < 2 || height < 2 {
@@ -114,26 +125,30 @@ impl VideoHost {
                 height,
                 SWP_NOACTIVATE,
             );
-            SetWindowPos(
-                self.overlay,
-                null_mut(),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE,
-            );
+            if !self.overlay.is_null() {
+                SetWindowPos(
+                    self.overlay,
+                    null_mut(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE,
+                );
+            }
         }
     }
 
     pub fn set_visible(&self, visible: bool) {
-        if self.video.is_null() || self.overlay.is_null() {
+        if self.video.is_null() {
             return;
         }
         let command = if visible { SW_SHOW } else { SW_HIDE };
         unsafe {
             ShowWindow(self.video, command);
-            ShowWindow(self.overlay, command);
+            if !self.overlay.is_null() {
+                ShowWindow(self.overlay, command);
+            }
         }
     }
 }
