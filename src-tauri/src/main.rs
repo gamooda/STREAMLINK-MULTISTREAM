@@ -29,7 +29,7 @@ struct AppState {
     channels: Mutex<Vec<ChannelEntry>>,
     metadata: Mutex<HashMap<String, ChannelMeta>>,
     player: Mutex<VlcPlayer>,
-    video: Mutex<VideoHost>,
+    video: Mutex<Option<VideoHost>>,
     session: AtomicU64,
     current_url: Mutex<Option<String>>,
     audio_only: AtomicBool,
@@ -152,7 +152,9 @@ fn delete_channel(url: String, state: State<'_, AppState>) -> Result<(), String>
     if current.as_deref() == Some(&url) {
         state.session.fetch_add(1, Ordering::AcqRel);
         lock(&state.player)?.stop();
-        lock(&state.video)?.set_visible(false);
+        if let Some(video) = lock(&state.video)?.as_ref() {
+            video.set_visible(false);
+        }
         *current = None;
         state.audio_only.store(false, Ordering::Release);
     }
@@ -194,7 +196,7 @@ async fn refresh_all(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, Str
 }
 
 #[tauri::command]
-async fn play_stream(url: String, quality: Option<String>, state: State<'_, AppState>) -> Result<String, String> {
+async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let selected_quality = if let Some(quality) = quality {
         quality
     } else {
@@ -227,13 +229,25 @@ async fn play_stream(url: String, quality: Option<String>, state: State<'_, AppS
     }
 
     let volume = state.volume.load(Ordering::Acquire);
+    let video_hwnd = {
+        let mut video = lock(&state.video)?;
+        if video.is_none() {
+            let window = main_window(&app)?;
+            let created = create_video_host(&window)?;
+            created.set_visible(false);
+            *video = Some(created);
+            video_host::set_app_handle(app.clone());
+            backend::write_log(&app_dir, "Playback: native video surface created");
+        }
+        video.as_ref().ok_or_else(|| "Не удалось создать видеоповерхность".to_string())?.video_hwnd()
+    };
     {
         let mut player = lock(&state.player)?;
         if !player.is_ready() {
             backend::write_log(&app_dir, "Playback: loading VLC runtime");
             let mut initialized = VlcPlayer::new(&app_dir)?;
             backend::write_log(&app_dir, "Playback: VLC runtime initialized");
-            initialized.set_hwnd(lock(&state.video)?.video_hwnd())?;
+            initialized.set_hwnd(video_hwnd)?;
             backend::write_log(&app_dir, "Playback: VLC connected to the native video surface");
             *player = initialized;
         }
@@ -245,7 +259,9 @@ async fn play_stream(url: String, quality: Option<String>, state: State<'_, AppS
     }
     *lock(&state.current_url)? = Some(url);
     state.audio_only.store(selected_quality == "audio_only", Ordering::Release);
-    lock(&state.video)?.set_visible(true);
+    if let Some(video) = lock(&state.video)?.as_ref() {
+        video.set_visible(true);
+    }
     Ok(stream_url)
 }
 
@@ -283,13 +299,17 @@ fn get_playback_state(state: State<'_, AppState>) -> Result<PlaybackState, Strin
 
 #[tauri::command]
 fn set_video_bounds(x: i32, y: i32, width: i32, height: i32, state: State<'_, AppState>) -> Result<(), String> {
-    lock(&state.video)?.set_bounds(x, y, width, height);
+    if let Some(video) = lock(&state.video)?.as_ref() {
+        video.set_bounds(x, y, width, height);
+    }
     Ok(())
 }
 
 #[tauri::command]
 fn set_video_visible(visible: bool, state: State<'_, AppState>) -> Result<(), String> {
-    lock(&state.video)?.set_visible(visible);
+    if let Some(video) = lock(&state.video)?.as_ref() {
+        video.set_visible(visible);
+    }
     Ok(())
 }
 
@@ -417,14 +437,8 @@ fn main() {
             let client = backend::http_client().map_err(SetupError)?;
             backend::write_log(&app_dir, "Tauri setup: HTTP client created");
             let channels = backend::load_channels(&app_dir);
-            let window = app.get_webview_window("main").ok_or_else(|| SetupError("Главное окно Tauri не найдено".to_string()))?;
-            backend::write_log(&app_dir, "Tauri setup: main window found");
-            let video = create_video_host(&window).map_err(SetupError)?;
-            backend::write_log(&app_dir, "Tauri setup: native video surface created");
-            video_host::set_app_handle(app.handle().clone());
             let player = VlcPlayer::uninitialized();
-            backend::write_log(&app_dir, "Tauri setup: VLC initialization deferred until first playback");
-            video.set_visible(false);
+            backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
 
             app.manage(AppState {
                 app_dir: app_dir.clone(),
@@ -432,7 +446,7 @@ fn main() {
                 channels: Mutex::new(channels),
                 metadata: Mutex::new(HashMap::new()),
                 player: Mutex::new(player),
-                video: Mutex::new(video),
+                video: Mutex::new(None),
                 session: AtomicU64::new(0),
                 current_url: Mutex::new(None),
                 audio_only: AtomicBool::new(false),
