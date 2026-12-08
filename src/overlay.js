@@ -81,6 +81,7 @@ function updateInfo(info) {
   $("overlay-separator").style.display = info.platform ? "" : "none";
   $("overlay-live").style.display = info.isLive ? "inline-flex" : "none";
   $("overlay-live").disabled = !info.isLive;
+  $("overlay-live").title = "Переподключиться к актуальному live edge";
 }
 $("overlay-root").addEventListener("pointermove", showControls);
 $("overlay-root").addEventListener("pointerenter", showControls);

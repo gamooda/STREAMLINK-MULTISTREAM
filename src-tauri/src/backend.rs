@@ -18,8 +18,10 @@ use url::Url;
 
 const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const QUALITIES: [&str; 7] = ["best", "1080p60", "720p60", "480p30", "360p30", "160p30", "audio_only"];
-const AVATAR_CACHE_VERSION: u64 = 3;
+const KICK_USER_AGENT_VALUE: &str = "Mozilla/5.0";
+const AVATAR_CACHE_VERSION: u64 = 4;
 const AVATAR_CACHE_TTL_SECONDS: u64 = 21600;
+const AVATAR_CACHE_MISS_TTL_SECONDS: u64 = 300;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,7 +186,7 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
 
     match meta.platform.as_str() {
         "Twitch" => refresh_twitch(client, &mut meta).await,
-        "Kick" => refresh_kick(client, &mut meta).await,
+        "Kick" => refresh_kick(client, app_dir, &mut meta).await,
         "VK Video Live" | "GoodGame" => {}
         _ => {
             meta.status_known = true;
@@ -198,9 +200,8 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
                 meta.status_known = true;
                 meta.is_live = live;
             }
-            Err(_) => {
-                meta.status_known = true;
-                meta.is_live = false;
+            Err(error) => {
+                write_log(app_dir, &format!("Status probe failed for {url}: {error}"));
             }
         }
     }
@@ -298,12 +299,12 @@ async fn refresh_twitch(client: &Client, meta: &mut ChannelMeta) {
     }
 }
 
-async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
+async fn refresh_kick(client: &Client, app_dir: &Path, meta: &mut ChannelMeta) {
     for version in [2, 1] {
         let endpoint = format!("https://kick.com/api/v{version}/channels/{}", meta.name);
         let response = client
             .get(endpoint)
-            .header(USER_AGENT, USER_AGENT_VALUE)
+            .header(USER_AGENT, KICK_USER_AGENT_VALUE)
             .header(ACCEPT, "application/json")
             .header(ORIGIN, "https://kick.com")
             .header(REFERER, format!("https://kick.com/{}", meta.name))
@@ -311,12 +312,15 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
             .await;
 
         let Ok(response) = response else {
+            write_log(app_dir, &format!("Kick channel API v{version} request failed for {}.", meta.name));
             continue;
         };
         if !response.status().is_success() {
+            write_log(app_dir, &format!("Kick channel API v{version} returned HTTP {} for {}.", response.status(), meta.name));
             continue;
         }
         let Ok(root) = response.json::<Value>().await else {
+            write_log(app_dir, &format!("Kick channel API v{version} returned invalid JSON for {}.", meta.name));
             continue;
         };
 
@@ -357,14 +361,15 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
     if meta.avatar_url.is_empty() {
         let page = client
             .get(format!("https://kick.com/{}", meta.name))
-            .header(USER_AGENT, USER_AGENT_VALUE)
+            .header(USER_AGENT, KICK_USER_AGENT_VALUE)
             .header(ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
             .send()
             .await;
 
         if let Ok(response) = page {
-            if let Ok(html) = response.text().await {
+            if response.status().is_success() {
+                if let Ok(html) = response.text().await {
                 let normalized = html
                     .replace("\\/", "/")
                     .replace("\\u002F", "/")
@@ -406,6 +411,9 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
                         }
                     }
                 }
+                }
+            } else {
+                write_log(app_dir, &format!("Kick profile page returned HTTP {} for {}.", response.status(), meta.name));
             }
         }
     }
@@ -462,6 +470,9 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
     let info_path = directory.join(format!("{key}.json"));
 
     let Some(bytes) = downloaded else {
+        if meta.platform == "Kick" {
+            write_log(app_dir, &format!("Kick avatar download failed for {} from {}.", meta.name, candidate));
+        }
         meta.avatar_url = candidate.clone();
         let info = serde_json::to_vec(&json!({
             "avatar_url": candidate,
@@ -487,13 +498,17 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
         let _ = fs::write(info_path, info);
     }
     let mime = image_mime(&bytes);
+    if meta.platform == "Kick" {
+        write_log(app_dir, &format!("Kick avatar downloaded for {}.", meta.name));
+    }
     meta.avatar_data = Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
 }
 
 async fn fetch_image(client: &Client, url: &str, kick: bool) -> Option<Vec<u8>> {
+    let agent = if kick { KICK_USER_AGENT_VALUE } else { USER_AGENT_VALUE };
     let mut request = client
         .get(url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
+        .header(USER_AGENT, agent)
         .header(ACCEPT, "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
     if kick {
         request = request.header(REFERER, "https://kick.com/").header(ORIGIN, "https://kick.com");
@@ -521,11 +536,12 @@ fn load_avatar_cache(app_dir: &Path, channel_url: &str) -> Option<AvatarCache> {
         return None;
     }
     let updated_at = info.get("updated_at").and_then(Value::as_u64)?;
-    if unix_time().saturating_sub(updated_at) > AVATAR_CACHE_TTL_SECONDS {
-        return None;
-    }
     let avatar_url = info.get("avatar_url").and_then(Value::as_str).unwrap_or_default().to_string();
     let missing = info.get("missing").and_then(Value::as_bool).unwrap_or(false);
+    let max_age = if missing { AVATAR_CACHE_MISS_TTL_SECONDS } else { AVATAR_CACHE_TTL_SECONDS };
+    if unix_time().saturating_sub(updated_at) > max_age {
+        return None;
+    }
     if missing {
         return Some(AvatarCache {
             data: None,
@@ -653,12 +669,27 @@ fn value_string(value: &Value, keys: &[&str]) -> Option<String> {
 
 async fn streamlink_status(app_dir: &Path, url: &str) -> Result<bool, String> {
     let executable = find_streamlink(app_dir).ok_or_else(|| "Streamlink не найден".to_string())?;
-    let output = run_streamlink(&executable, &["--json", "--loglevel", "none", url], Duration::from_secs(18)).await?;
+    let output = run_streamlink(
+        &executable,
+        &["--webbrowser", "yes", "--webbrowser-timeout", "30", "--json", "--loglevel", "none", url],
+        Duration::from_secs(45),
+    ).await?;
     if !output.status.success() {
-        return Ok(false);
+        let details = format!("{}\n{}", String::from_utf8_lossy(&output.stderr), String::from_utf8_lossy(&output.stdout));
+        let lowered = details.to_lowercase();
+        if lowered.contains("no playable streams found")
+            || lowered.contains("no streams found")
+            || lowered.contains("no streams available")
+        {
+            return Ok(false);
+        }
+        return Err(details.lines().find(|line| !line.trim().is_empty()).unwrap_or("Streamlink не смог проверить эфир").trim().to_string());
     }
-    let document: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
-    Ok(document.get("streams").and_then(Value::as_object).map(|streams| !streams.is_empty()).unwrap_or(false))
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("Streamlink вернул некорректный JSON статуса: {error}"))?;
+    let streams = document.get("streams").and_then(Value::as_object)
+        .ok_or_else(|| "Streamlink не вернул список доступных потоков".to_string())?;
+    Ok(!streams.is_empty())
 }
 
 pub async fn resolve_stream(app_dir: &Path, url: &str, quality: &str) -> Result<String, String> {
