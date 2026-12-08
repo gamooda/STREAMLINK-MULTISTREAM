@@ -210,7 +210,10 @@ function createNasralCard(streamer) {
     button.disabled = true;
     button.addEventListener("click", event => {
       event.stopPropagation();
-      startBestLiveStream(streamer.urls, quality.value);
+      const meta = getMeta(url);
+      if (meta.statusKnown && meta.isLive && meta.supported) {
+        startStream(url, quality.value);
+      }
     });
     buttons.set(url, button);
     platforms.append(button);
