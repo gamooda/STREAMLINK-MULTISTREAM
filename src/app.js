@@ -511,7 +511,7 @@ function setControlsEnabled(enabled) {
   queueVideoBounds();
 }
 
-async function startStream(url, quality = globalQuality) {
+async function startStream(url, quality = globalQuality, jumpToLive = false) {
   const meta = getMeta(url);
   if (!meta.statusKnown || !meta.isLive || !meta.supported) {
     showMessage("Канал сейчас не в эфире");
@@ -536,7 +536,7 @@ async function startStream(url, quality = globalQuality) {
   setVideoMessage("Подключение к потоку…", meta.name + " · " + quality);
   try {
     await invoke("stop_stream");
-    await invoke("play_stream", {url, quality});
+    await invoke("play_stream", {url, quality, liveEdge:jumpToLive});
     await new Promise(resolve => requestAnimationFrame(resolve));
     await updateVideoBounds();
     await invoke("set_video_visible", {visible:!modalOpen});
@@ -850,7 +850,7 @@ $("empty-quality").addEventListener("change", async () => {
 listen("player-overlay-toggle-pause", togglePause);
 listen("player-overlay-go-live", () => {
   if (!activeUrl || !playbackReady) return;
-  startStream(activeUrl, globalQuality);
+  startStream(activeUrl, globalQuality, true);
 });
 listen("player-overlay-toggle-fullscreen", () => {
   if (playbackReady) toggleFullscreen();

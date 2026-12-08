@@ -731,7 +731,7 @@ pub async fn resolve_stream(app_dir: &Path, url: &str, quality: &str) -> Result<
 }
 
 
-pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str) -> Result<(Child, String), String> {
+pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str, jump_to_live: bool) -> Result<(Child, String), String> {
     if !valid_quality(quality) {
         return Err("Неизвестное качество потока".to_string());
     }
@@ -744,6 +744,9 @@ pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str) ->
     };
     write_log(app_dir, &format!("Streamlink: starting buffered local HTTP relay for {url} at {selected_quality} using {}", executable.display()));
     let mut command = Command::new(&executable);
+    if jump_to_live {
+        command.args(["--hls-live-edge", "1"]);
+    }
     command.args([
         "--loglevel", "info",
         "--player-external-http",

@@ -272,7 +272,7 @@ async fn refresh_all(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, Str
 }
 
 #[tauri::command]
-async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+async fn play_stream(url: String, quality: Option<String>, live_edge: Option<bool>, app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let selected_quality = match quality {
         Some(value) => value,
         None => lock(&state.global_quality)?.clone(),
@@ -297,7 +297,7 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
     if let Some(mut previous) = lock(&state.streamlink)?.take() {
         terminate_streamlink_child(&mut previous);
     }
-    let (mut streamlink_child, stream_url) = match backend::start_streamlink_proxy(&app_dir, &url, &selected_quality).await {
+    let (mut streamlink_child, stream_url) = match backend::start_streamlink_proxy(&app_dir, &url, &selected_quality, live_edge.unwrap_or(false)).await {
         Ok(result) => result,
         Err(error) => {
             backend::write_log(&app_dir, &format!("Playback: Streamlink local relay failed: {error}"));
@@ -459,7 +459,7 @@ fn window_toggle_fullscreen(fullscreen: bool, app: AppHandle) -> Result<(), Stri
 #[tauri::command]
 async fn go_live(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let url = lock(&state.current_url)?.clone().ok_or_else(|| "Сейчас нет активного потока".to_string())?;
-    play_stream(url, None, app, state).await
+    play_stream(url, None, None, app, state).await
 }
 
 #[tauri::command]
