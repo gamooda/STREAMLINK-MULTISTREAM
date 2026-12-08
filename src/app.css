@@ -572,7 +572,7 @@ button:focus, input:focus, select:focus {
   height: 29px;
   fill: var(--purple);
   display: block;
-  transform: translateX(-2px);
+  transform: none;
 }
 #video-state-title {
   font-size: 14px;
