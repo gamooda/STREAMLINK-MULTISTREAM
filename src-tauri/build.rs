@@ -7,15 +7,6 @@ fn main() {
         generate_icon(Path::new("icons/icon.ico")).expect("Application icon generation failed");
     }
     tauri_build::build();
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let mut resource = winresource::WindowsResource::new();
-        resource
-            .set_icon("icons/icon.ico")
-            .set("FileDescription", "Streamlink Multistream")
-            .set("ProductName", "Streamlink Multistream")
-            .set("OriginalFilename", "StreamlinkMultistream.exe");
-        resource.compile().expect("Windows application resources could not be compiled");
-    }
 }
 
 fn generate_icon(path: &Path) -> std::io::Result<()> {
