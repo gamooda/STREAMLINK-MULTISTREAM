@@ -86,6 +86,29 @@ function platformSupported(url) {
   return platformKey(url) !== "wtv" && platformKey(url) !== "other";
 }
 
+function livePlatformPriority(url) {
+  const key = platformKey(url);
+  if (key === "twitch") return 0;
+  if (key === "kick") return 1;
+  return 2;
+}
+
+async function startBestLiveStream(urls, quality = "best") {
+  const candidates = urls
+    .filter(url => {
+      const meta = getMeta(url);
+      return meta.statusKnown && meta.isLive && meta.supported;
+    })
+    .sort((a, b) => livePlatformPriority(a) - livePlatformPriority(b));
+
+  if (!candidates.length) {
+    showMessage("Сейчас нет доступного эфира");
+    return;
+  }
+
+  await startStream(candidates[0], quality);
+}
+
 function getMeta(url) {
   return metadata.get(url) || {
     name: channelName(url),
@@ -187,10 +210,7 @@ function createNasralCard(streamer) {
     button.disabled = true;
     button.addEventListener("click", event => {
       event.stopPropagation();
-      const meta = getMeta(url);
-      if (meta.statusKnown && meta.isLive && meta.supported) {
-        startStream(url, quality.value);
-      }
+      startBestLiveStream(streamer.urls, quality.value);
     });
     buttons.set(url, button);
     platforms.append(button);
@@ -198,6 +218,10 @@ function createNasralCard(streamer) {
 
   actions.append(quality, platforms);
   card.append(avatarWrap, name, actions);
+  card.addEventListener("click", event => {
+    if (event.target.closest("button,select")) return;
+    startBestLiveStream(streamer.urls, quality.value);
+  });
 
   nasralCards.set(streamer.name, {card, avatar, name, spinner, quality, buttons, streamer});
   updateNasralCard(streamer.name);
@@ -356,7 +380,7 @@ function createChannelCard(entry) {
   play.innerHTML = '<svg viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></svg>';
   play.addEventListener("click", event => {
     event.stopPropagation();
-    startStream(entry.url, quality.value);
+    startBestLiveStream([entry.url], quality.value);
   });
 
   const remove = document.createElement("button");
@@ -384,8 +408,7 @@ function createChannelCard(entry) {
 
   card.addEventListener("click", event => {
     if (event.target.closest("button,select")) return;
-    const meta = getMeta(entry.url);
-    if (meta.statusKnown && meta.isLive && meta.supported) startStream(entry.url, quality.value);
+    startBestLiveStream([entry.url], quality.value);
   });
 
   channelCards.set(entry.url, {card, avatar, name, detail, spinner, quality, play, entry});
