@@ -274,9 +274,10 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
             continue;
         };
 
-        if meta.avatar_url.is_empty() {
-            if let Some(avatar) = find_kick_avatar(&root) {
+        if let Some(avatar) = find_kick_avatar(&root) {
+            if meta.avatar_url != avatar {
                 meta.avatar_url = avatar;
+                meta.avatar_data = None;
             }
         }
 
