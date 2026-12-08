@@ -501,6 +501,7 @@ async function startStream(url, quality = "best") {
   try {
     await invoke("stop_stream");
     await invoke("play_stream", {url, quality});
+    queueVideoBounds();
     await invoke("set_video_visible", {visible:true});
     hideVideoMessage();
     $("playback-label").textContent = meta.name + " · " + quality;
