@@ -358,7 +358,7 @@ async fn refresh_kick(client: &Client, app_dir: &Path, meta: &mut ChannelMeta) {
         }
     }
 
-    if meta.avatar_url.is_empty() {
+    if !meta.avatar_url.contains("files.kick.com") && !meta.avatar_url.contains("images.kick.com") {
         let page = client
             .get(format!("https://kick.com/{}", meta.name))
             .header(USER_AGENT, KICK_USER_AGENT_VALUE)
