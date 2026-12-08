@@ -59,7 +59,8 @@ struct StartupInfo {
     error: Option<String>,
 }
 
-const NASRAL: [NasralStreamer; 15] = [
+const NASRAL: [NasralStreamer; 16] = [
+    NasralStreamer { name: "mistaFaker", urls: &["https://www.twitch.tv/mistafaker"] },
     NasralStreamer { name: "melharucos", urls: &["https://www.twitch.tv/melharucos", "https://w.tv/kuboeb"] },
     NasralStreamer { name: "KarmikKoala", urls: &["https://www.twitch.tv/karmikkoala"] },
     NasralStreamer { name: "VJLinktopgamer", urls: &["https://kick.com/vjlinktopgamer", "https://live.vkvideo.ru/vjlinklive"] },
@@ -529,6 +530,36 @@ fn smoke_test() -> i32 {
     }
 }
 
+fn initialize_app_state() -> Result<AppState, String> {
+    let app_dir = backend::app_directory()?;
+    backend::write_log(&app_dir, "Tauri setup: application directory resolved");
+    let client = backend::http_client()?;
+    backend::write_log(&app_dir, "Tauri setup: HTTP client created");
+    let mut channels = backend::load_channels(&app_dir);
+    let migration_quality = channels.first().map(|entry| entry.quality.as_str()).unwrap_or("best");
+    let global_quality = backend::load_global_quality(&app_dir, migration_quality);
+    for entry in channels.iter_mut() {
+        entry.quality = global_quality.clone();
+    }
+    backend::save_channels(&app_dir, &channels)?;
+    let player = VlcPlayer::uninitialized();
+    backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
+    Ok(AppState {
+        app_dir,
+        client,
+        channels: Mutex::new(channels),
+        metadata: Mutex::new(HashMap::new()),
+        player: Mutex::new(player),
+        streamlink: Mutex::new(None),
+        video: Mutex::new(None),
+        session: AtomicU64::new(0),
+        current_url: Mutex::new(None),
+        audio_only: AtomicBool::new(false),
+        volume: AtomicI32::new(80),
+        global_quality: Mutex::new(global_quality),
+    })
+}
+
 fn main() {
     install_panic_logger();
     startup_log("Application process started");
@@ -536,7 +567,17 @@ fn main() {
         std::process::exit(smoke_test());
     }
 
+    let app_state = match initialize_app_state() {
+        Ok(state) => state,
+        Err(error) => {
+            startup_log(&format!("Application state initialization failed: {error}"));
+            eprintln!("Application state initialization failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    let app_dir = app_state.app_dir.clone();
     let builder = tauri::Builder::default()
+        .manage(app_state)
         .on_page_load(|webview, payload| {
             if webview.label() == "main"
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -545,36 +586,8 @@ fn main() {
                 let _ = webview.window().show();
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             startup_log("Tauri setup entered");
-            let app_dir = backend::app_directory().map_err(SetupError)?;
-            backend::write_log(&app_dir, "Tauri setup: application directory resolved");
-            let client = backend::http_client().map_err(SetupError)?;
-            backend::write_log(&app_dir, "Tauri setup: HTTP client created");
-            let mut channels = backend::load_channels(&app_dir);
-            let migration_quality = channels.first().map(|entry| entry.quality.as_str()).unwrap_or("best");
-            let global_quality = backend::load_global_quality(&app_dir, migration_quality);
-            for entry in channels.iter_mut() {
-                entry.quality = global_quality.clone();
-            }
-            backend::save_channels(&app_dir, &channels).map_err(SetupError)?;
-            let player = VlcPlayer::uninitialized();
-            backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
-
-            app.manage(AppState {
-                app_dir: app_dir.clone(),
-                client,
-                channels: Mutex::new(channels),
-                metadata: Mutex::new(HashMap::new()),
-                player: Mutex::new(player),
-                streamlink: Mutex::new(None),
-                video: Mutex::new(None),
-                session: AtomicU64::new(0),
-                current_url: Mutex::new(None),
-                audio_only: AtomicBool::new(false),
-                volume: AtomicI32::new(80),
-                global_quality: Mutex::new(global_quality),
-            });
             if let Some(overlay) = app.get_webview_window("player-overlay") {
                 let owner = app.get_webview_window("main").ok_or_else(|| SetupError("Главное окно не найдено".to_string()))?;
                 overlay.set_always_on_top(false).map_err(|error| SetupError(error.to_string()))?;

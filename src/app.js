@@ -141,6 +141,17 @@ function setMeta(meta) {
   sortChannelCards();
 }
 
+function avatarInitial(name) {
+  const value = String(name || "").trim();
+  return Array.from(value)[0]?.toLocaleUpperCase("ru-RU") || "?";
+}
+
+function setAvatarInitial(avatar, name) {
+  avatar.replaceChildren();
+  avatar.classList.add("avatar-initial");
+  avatar.textContent = avatarInitial(name);
+}
+
 function createAvatar(data, name, remoteUrl = "", platform = "") {
   const avatar = document.createElement("div");
   avatar.className = "avatar";
@@ -153,11 +164,11 @@ function createAvatar(data, name, remoteUrl = "", platform = "") {
     candidates.push("https://images.weserv.nl/?url=" + encoded + "&output=webp");
   }
   if (platform === "Kick" || (remoteUrl && /kick\.com|files\.kick\.com|unavatar\.io\/kick/i.test(remoteUrl))) {
-    candidates.push("https://unavatar.io/kick/" + encodeURIComponent(name.toLowerCase()));
+    candidates.push("https://unavatar.io/kick/" + encodeURIComponent(name.toLowerCase()) + "?fallback=false");
   }
   const unique = [...new Set(candidates)];
   if (!unique.length) {
-    avatar.textContent = (name || "?").slice(0,1).toUpperCase();
+    setAvatarInitial(avatar, name);
     return avatar;
   }
   const image = document.createElement("img");
@@ -169,7 +180,7 @@ function createAvatar(data, name, remoteUrl = "", platform = "") {
   const tryNext = () => {
     if (index >= unique.length) {
       image.remove();
-      avatar.textContent = (name || "?").slice(0,1).toUpperCase();
+      setAvatarInitial(avatar, name);
       return;
     }
     image.src = unique[index++];
@@ -246,7 +257,7 @@ function updateNasralCard(name) {
   const sourceAvatar = sourceMeta?.avatarData || null;
   const sourceAvatarUrl = sourceMeta?.avatarUrl || "";
   const sourcePlatform = sourceMeta?.platform || "";
-  const sourceKey = sourceAvatar || sourceAvatarUrl || (sourcePlatform === "Kick" ? "kick:" + name.toLowerCase() : "");
+  const sourceKey = sourceAvatar || sourceAvatarUrl;
   const currentImage = item.avatar.querySelector("img");
   if (sourceKey && (!currentImage || currentImage.dataset.source !== sourceKey)) {
     const replacement = createAvatar(sourceAvatar, name, sourceAvatarUrl, sourcePlatform);
@@ -257,7 +268,7 @@ function updateNasralCard(name) {
     item.avatar.replaceWith(replacement);
     item.avatar = replacement;
   } else if (!sourceKey && !currentImage) {
-    item.avatar.textContent = name.slice(0,1).toUpperCase();
+    setAvatarInitial(item.avatar, name);
   }
 
   for (const url of urls) {
@@ -286,6 +297,8 @@ function sortNasralCards() {
   const sorted = [...nasral].sort((a,b) => {
     const aLive = a.urls.some(url => { const m=getMeta(url); return m.statusKnown && m.isLive && m.supported; });
     const bLive = b.urls.some(url => { const m=getMeta(url); return m.statusKnown && m.isLive && m.supported; });
+    if (a.name.toLowerCase() === "mistafaker") return -1;
+    if (b.name.toLowerCase() === "mistafaker") return 1;
     return Number(bLive) - Number(aLive);
   });
   for (const streamer of sorted) {
@@ -354,7 +367,7 @@ function createChannelCard(entry) {
 
   const avatarWrap = document.createElement("div");
   avatarWrap.className = "avatar-wrap";
-  const avatar = createAvatar(null, entry.name, "", platformName(entry.url));
+  const avatar = createAvatar(null, entry.name);
   const spinner = document.createElement("span");
   spinner.className = "spinner";
   avatarWrap.append(avatar, spinner);
@@ -429,10 +442,9 @@ function updateChannelCard(url) {
     : (!meta.isLive ? "Оффлайн" : (meta.category || "В эфире"));
 
   const avatarSource = meta.avatarData || meta.avatarUrl || "";
-  const avatarKey = avatarSource || (meta.platform === "Kick" ? "kick:" + item.entry.name.toLowerCase() : "");
-  if (avatarKey) {
+  if (avatarSource) {
     const image = item.avatar.querySelector("img");
-    if (!image || image.dataset.source !== avatarKey) {
+    if (!image || image.dataset.source !== avatarSource) {
       const replacement = createAvatar(meta.avatarData, item.entry.name, meta.avatarUrl, meta.platform);
       item.avatar.replaceWith(replacement);
       item.avatar = replacement;

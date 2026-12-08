@@ -36,7 +36,9 @@ jobs:
           workspaces: src-tauri -> target
 
       - name: Validate frontend JavaScript
-        run: node --check src/app.js
+        run: |
+          node --check src/app.js
+          node --check src/overlay.js
 
       - name: Build Tauri application
         shell: pwsh

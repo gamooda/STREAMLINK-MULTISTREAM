@@ -282,6 +282,11 @@ button:focus, input:focus, select:focus {
   font-size: 12px;
   font-weight: 700;
 }
+.avatar.avatar-initial {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
 .avatar img {
   display: block;
   width: 100%;

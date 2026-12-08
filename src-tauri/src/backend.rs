@@ -18,6 +18,8 @@ use url::Url;
 
 const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const QUALITIES: [&str; 7] = ["best", "1080p60", "720p60", "480p30", "360p30", "160p30", "audio_only"];
+const AVATAR_CACHE_VERSION: u64 = 2;
+const AVATAR_CACHE_TTL_SECONDS: u64 = 21600;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +49,12 @@ struct ProcessOutput {
     status: ExitStatus,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+}
+
+struct AvatarCache {
+    data: Option<String>,
+    url: String,
+    missing: bool,
 }
 
 fn default_quality() -> String {
@@ -168,9 +176,10 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
         ..ChannelMeta::default()
     };
 
-    if let Some(cached) = load_avatar_cache(app_dir, url) {
-        meta.avatar_data = cached.0;
-        meta.avatar_url = cached.1;
+    let cached_avatar = load_avatar_cache(app_dir, url);
+    if let Some(cached) = &cached_avatar {
+        meta.avatar_data = cached.data.clone();
+        meta.avatar_url = cached.url.clone();
     }
 
     match meta.platform.as_str() {
@@ -197,7 +206,13 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
     }
 
     if meta.avatar_data.is_none() {
-        download_avatar(client, app_dir, url, &mut meta).await;
+        let should_download = cached_avatar
+            .as_ref()
+            .map(|cached| !cached.missing || cached.url != meta.avatar_url)
+            .unwrap_or(true);
+        if should_download {
+            download_avatar(client, app_dir, url, &mut meta).await;
+        }
     }
 
     if !meta.is_live {
@@ -399,14 +414,14 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
         meta.avatar_url = format!("https:{}", meta.avatar_url);
     }
     if meta.avatar_url.is_empty() {
-        meta.avatar_url = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
+        meta.avatar_url = format!("https://unavatar.io/kick/{}?fallback=false", meta.name.to_lowercase());
     }
 }
 
 async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, meta: &mut ChannelMeta) {
     let mut candidate = meta.avatar_url.clone();
     if candidate.is_empty() && meta.platform == "Kick" {
-        candidate = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
+        candidate = format!("https://unavatar.io/kick/{}?fallback=false", meta.name.to_lowercase());
     }
     if candidate.is_empty() {
         return;
@@ -414,7 +429,7 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
 
     let mut candidates = vec![(candidate.clone(), meta.platform == "Kick")];
     if meta.platform == "Kick" {
-        let fallback = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
+        let fallback = format!("https://unavatar.io/kick/{}?fallback=false", meta.name.to_lowercase());
         for source in [candidate.clone(), fallback.clone()] {
             for proxy in ["https://images.weserv.nl/", "https://wsrv.nl/"] {
                 if let Ok(proxy_url) = Url::parse_with_params(
@@ -426,7 +441,7 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
             }
         }
         if !candidate.contains("unavatar.io") {
-            candidates.push((fallback, true));
+            candidates.push((fallback, false));
         }
     }
 
@@ -438,13 +453,6 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
         }
     }
 
-    let Some(bytes) = downloaded else {
-        return;
-    };
-    if !is_image(&bytes) {
-        return;
-    }
-
     let directory = app_dir.join("avatars");
     if fs::create_dir_all(&directory).is_err() {
         return;
@@ -452,18 +460,34 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
     let key = hash_url(channel_url);
     let image_path = directory.join(format!("{key}.img"));
     let info_path = directory.join(format!("{key}.json"));
+
+    let Some(bytes) = downloaded else {
+        meta.avatar_url = candidate.clone();
+        let info = serde_json::to_vec(&json!({
+            "avatar_url": candidate,
+            "updated_at": unix_time(),
+            "version": AVATAR_CACHE_VERSION,
+            "missing": true
+        })).unwrap_or_default();
+        let _ = fs::write(info_path, info);
+        return;
+    };
+    if !is_image(&bytes) {
+        return;
+    }
+
+    meta.avatar_url = candidate.clone();
     if fs::write(&image_path, &bytes).is_ok() {
-        let _ = fs::write(
-            info_path,
-            serde_json::to_vec(&json!({
-                "avatar_url": candidate,
-                "updated_at": unix_time()
-            })).unwrap_or_default(),
-        );
+        let info = serde_json::to_vec(&json!({
+            "avatar_url": candidate,
+            "updated_at": unix_time(),
+            "version": AVATAR_CACHE_VERSION,
+            "missing": false
+        })).unwrap_or_default();
+        let _ = fs::write(info_path, info);
     }
     let mime = image_mime(&bytes);
     meta.avatar_data = Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
-    meta.avatar_url = candidate;
 }
 
 async fn fetch_image(client: &Client, url: &str, kick: bool) -> Option<Vec<u8>> {
@@ -486,23 +510,39 @@ async fn fetch_image(client: &Client, url: &str, kick: bool) -> Option<Vec<u8>> 
     }
 }
 
-fn load_avatar_cache(app_dir: &Path, channel_url: &str) -> Option<(Option<String>, String)> {
+fn load_avatar_cache(app_dir: &Path, channel_url: &str) -> Option<AvatarCache> {
     let key = hash_url(channel_url);
     let directory = app_dir.join("avatars");
     let image_path = directory.join(format!("{key}.img"));
     let info_path = directory.join(format!("{key}.json"));
-    let modified = fs::metadata(&image_path).ok()?.modified().ok()?;
-    if modified.elapsed().ok()?.as_secs() > 21600 {
+    let info: Value = serde_json::from_slice(&fs::read(info_path).ok()?).ok()?;
+    let version = info.get("version").and_then(Value::as_u64)?;
+    if version != AVATAR_CACHE_VERSION {
         return None;
+    }
+    let updated_at = info.get("updated_at").and_then(Value::as_u64)?;
+    if unix_time().saturating_sub(updated_at) > AVATAR_CACHE_TTL_SECONDS {
+        return None;
+    }
+    let avatar_url = info.get("avatar_url").and_then(Value::as_str).unwrap_or_default().to_string();
+    let missing = info.get("missing").and_then(Value::as_bool).unwrap_or(false);
+    if missing {
+        return Some(AvatarCache {
+            data: None,
+            url: avatar_url,
+            missing: true,
+        });
     }
     let bytes = fs::read(image_path).ok()?;
     if !is_image(&bytes) {
         return None;
     }
-    let info: Value = serde_json::from_slice(&fs::read(info_path).ok()?).ok()?;
-    let avatar_url = info.get("avatar_url").and_then(Value::as_str).unwrap_or_default().to_string();
     let data = format!("data:{};base64,{}", image_mime(&bytes), STANDARD.encode(bytes));
-    Some((Some(data), avatar_url))
+    Some(AvatarCache {
+        data: Some(data),
+        url: avatar_url,
+        missing: false,
+    })
 }
 
 fn hash_url(url: &str) -> String {
