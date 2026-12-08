@@ -9,6 +9,10 @@ permissions:
   contents: read
   actions: write
 
+concurrency:
+  group: tauri-windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-2022
@@ -21,15 +25,31 @@ jobs:
         with:
           arch: x64
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          version: 6.8.3
-          host: windows
-          target: desktop
-          arch: win64_msvc2022_64
-          archives: qtbase qtsvg qtimageformats
-          cache: true
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Validate frontend JavaScript
+        run: node --check src/app.js
+
+      - name: Build Tauri application
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C link-arg=/OPT:REF -C link-arg=/OPT:ICF -C link-arg=/INCREMENTAL:NO
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust/Tauri release build failed' }
+          $exe = 'src-tauri/target/x86_64-pc-windows-msvc/release/streamlink_multistream.exe'
+          if (-not (Test-Path $exe)) { throw 'Rust executable was not generated' }
+          $size = (Get-Item $exe).Length
+          Write-Host ("Release executable size: {0:N2} MB" -f ($size / 1MB))
 
       - name: Download VLC runtime
         shell: pwsh
@@ -55,13 +75,6 @@ jobs:
           if (-not (Test-Path (Join-Path $vlcRoot 'plugins'))) { throw 'VLC plugins directory not found beside libvlc.dll' }
           "VLC_DIST=$vlcRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Configure CMake
-        shell: pwsh
-        run: cmake -S C++ -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
-
-      - name: Build Release
-        run: cmake --build build --config Release --parallel
-
       - name: Download portable Streamlink
         shell: pwsh
         run: |
@@ -83,24 +96,38 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'StreamlinkMultistream'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools/streamlink') | Out-Null
+
           $exe = Join-Path $stage 'StreamlinkMultistream.exe'
-          Copy-Item 'build/Release/StreamlinkMultistream.exe' $exe
-          & windeployqt --release $exe
-          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
+          Copy-Item 'src-tauri/target/x86_64-pc-windows-msvc/release/streamlink_multistream.exe' $exe
+
           foreach ($runtime in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
             $runtimeFile = Get-ChildItem -Path $env:VCToolsRedistDir -Filter $runtime -File -Recurse | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
             if (-not $runtimeFile) { throw "MSVC runtime file not found: $runtime" }
             Copy-Item $runtimeFile.FullName (Join-Path $stage $runtime) -Force
           }
+
+          $webViewLoader = Get-ChildItem -Path 'src-tauri/target/x86_64-pc-windows-msvc/release' -Filter 'WebView2Loader.dll' -File -Recurse | Select-Object -First 1
+          if (-not $webViewLoader) {
+            $cargoRegistry = Join-Path $env:USERPROFILE '.cargo/registry'
+            if (Test-Path $cargoRegistry) {
+              $webViewLoader = Get-ChildItem -Path $cargoRegistry -Filter 'WebView2Loader.dll' -File -Recurse | Select-Object -First 1
+            }
+          }
+          if ($webViewLoader) {
+            Copy-Item $webViewLoader.FullName (Join-Path $stage 'WebView2Loader.dll') -Force
+          }
+
           Get-ChildItem -Path $env:VLC_DIST -Filter '*.dll' -File | Copy-Item -Destination $stage -Force
           $pluginsSource = Join-Path $env:VLC_DIST 'plugins'
           $pluginsTarget = Join-Path $stage 'plugins'
           if (-not (Test-Path $pluginsSource)) { throw 'VLC plugins source directory missing' }
           Copy-Item $pluginsSource $pluginsTarget -Recurse -Force
+
           foreach ($folder in @('lua', 'gui', 'mux', 'stream_out', 'services_discovery', 'visualization', 'spu', 'text_renderer', 'control', 'keystore', 'video_splitter', 'meta_engine')) {
             $removePath = Join-Path $pluginsTarget $folder
             if (Test-Path $removePath) { Remove-Item $removePath -Recurse -Force }
           }
+
           $pluginAllowLists = @{
             access = @('libhttp_plugin.dll', 'libhttps_plugin.dll', 'libfilesystem_plugin.dll', 'libimem_plugin.dll')
             codec = @('libavcodec_plugin.dll', 'libfaad_plugin.dll', 'libd3d11va_plugin.dll', 'libdxva2_plugin.dll', 'librawvideo_plugin.dll')
@@ -115,6 +142,7 @@ jobs:
               if (-not (Test-Path (Join-Path $folderPath $requiredPlugin))) { throw "Required VLC plugin is missing: $requiredPlugin" }
             }
           }
+
           $requiredPluginGroups = @{
             stream_filter = @('libinflate_plugin.dll', 'libcache_read_plugin.dll', 'libprefetch_plugin.dll')
             packetizer = @('libpacketizer_h264_plugin.dll', 'libpacketizer_hevc_plugin.dll', 'libpacketizer_mpeg4audio_plugin.dll', 'libpacketizer_copy_plugin.dll')
@@ -134,25 +162,24 @@ jobs:
           if (-not (Test-Path (Join-Path $pluginsTarget 'demux/libadaptive_plugin.dll'))) { throw 'Required VLC HLS/DASH demux plugin is missing: demux/libadaptive_plugin.dll' }
           if (-not (Test-Path (Join-Path $pluginsTarget 'stream_filter'))) { throw 'Required VLC stream_filter directory is missing' }
           if (-not (Test-Path (Join-Path $pluginsTarget 'misc/libgnutls_plugin.dll'))) { throw 'Required VLC HTTPS plugin is missing: misc/libgnutls_plugin.dll' }
+
           foreach ($fileName in @('axvlc.dll', 'dxcompiler.dll', 'dxil.dll')) {
             $filePath = Join-Path $stage $fileName
             if (Test-Path $filePath) { Remove-Item $filePath -Force }
           }
-          foreach ($folderPath in @(
-            (Join-Path $pluginsTarget 'generic'),
-            (Join-Path $pluginsTarget 'networkinformation'),
-            (Join-Path $stage 'vlc')
-          )) {
+          foreach ($folderPath in @((Join-Path $pluginsTarget 'generic'), (Join-Path $pluginsTarget 'networkinformation'), (Join-Path $stage 'vlc'))) {
             if (Test-Path $folderPath) { Remove-Item $folderPath -Recurse -Force }
           }
           $pluginCount = (Get-ChildItem -Path $pluginsTarget -Filter '*.dll' -File -Recurse).Count
           if ($pluginCount -lt 15) { throw "Pruned VLC plugin package looks incomplete: $pluginCount DLLs" }
+
           Copy-Item (Join-Path $env:STREAMLINK_DIST '*') (Join-Path $stage 'tools/streamlink') -Recurse -Force
           $streamlinkRoot = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Directory | Select-Object -First 1
           if (-not $streamlinkRoot) { throw 'Packaged Streamlink runtime directory missing' }
           Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -in @('__pycache__', 'tests') } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
           Get-ChildItem -Path $streamlinkRoot.FullName -File -Recurse | Where-Object { $_.Extension -eq '.pyc' -or $_.Name -match '^(pip|setuptools|wheel)' } | Remove-Item -Force
           Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Recurse | Where-Object { $_.Name -match '^(pip|setuptools|wheel)(-|$)' } | Sort-Object FullName -Descending | Remove-Item -Recurse -Force
+
           $streamlinkPackage = Get-ChildItem -Path $streamlinkRoot.FullName -Directory -Filter 'streamlink' -Recurse | Where-Object { Test-Path (Join-Path $_.FullName 'plugins/__init__.py') } | Select-Object -First 1
           if (-not $streamlinkPackage) { throw 'Streamlink Python package directory not found' }
           $streamlinkPlugins = Join-Path $streamlinkPackage.FullName 'plugins'
@@ -162,26 +189,27 @@ jobs:
           foreach ($requiredModule in @('__init__.py', 'twitch.py', 'kick.py', 'goodgame.py', 'vkvideolive.py')) {
             if (-not (Test-Path (Join-Path $streamlinkPlugins $requiredModule))) { throw "Required Streamlink plugin module is missing: $requiredModule" }
           }
+
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
-          if (-not $streamlinkExe) { throw 'Packaged Streamlink executable missing' }
+          if (-not $streamlinkExe) { throw 'Packaged Streamlink runtime missing streamlink.exe' }
           $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
-          if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after package pruning: $streamlinkVersion" }
+          if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after pruning: $streamlinkVersion" }
           Write-Host "Streamlink runtime check: $streamlinkVersion"
+
           @'
           Streamlink Multistream portable package
 
           Run StreamlinkMultistream.exe.
-          VLC DLLs and plugins are included. Streamlink and its Python dependencies are in tools/streamlink.
-          channels.json is created beside the application after the first launch.
+          This package includes the Rust/Tauri application, VLC runtime and Streamlink.
+          Microsoft Edge WebView2 Runtime is required on Windows.
+          channels.json and the avatars cache are created beside the application.
           '@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding UTF8
+
           $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
-          $smokeExitCode = $smokeProcess.ExitCode
-          if ($smokeExitCode -ne 0) { throw "VLC smoke test failed: $smokeExitCode" }
-          $startupLog = Join-Path $stage 'streamlink-multistream.log'
-          if (-not (Test-Path $startupLog)) { throw 'VLC smoke-test log was not created' }
-          $startupText = Get-Content $startupLog -Raw
-          if ($startupText -notmatch 'VLC initialized successfully') { throw "VLC did not initialize successfully: $startupText" }
-          Write-Host $startupText
+          if ($smokeProcess.ExitCode -ne 0) { throw "VLC smoke test failed: $($smokeProcess.ExitCode)" }
+
+          $exeSize = (Get-Item $exe).Length
+          Write-Host ("Packaged application executable: {0:N2} MB" -f ($exeSize / 1MB))
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $package -CompressionLevel Optimal -Force
           "PACKAGE_PATH=$package" | Out-File -FilePath $env:GITHUB_ENV -Append

@@ -63,14 +63,14 @@ jobs:
           cat > release-notes.md <<EOF
           ## Latest Windows build
 
-          Automatically published from the successful `main` build.
+          Automatically published from the successful Rust + Tauri v2 `main` build.
 
           - Commit: `$TARGET_SHA`
           - Package: `Streamlink-Multistream-Windows.zip`
 
           ## Installation
 
-          Download and extract the ZIP, then run `StreamlinkMultistream.exe`. The package includes the Qt, VLC and Streamlink runtime files required by the application.
+          Download and extract the ZIP, then run `StreamlinkMultistream.exe`. The ZIP includes the Rust/Tauri executable, VLC and Streamlink. Microsoft Edge WebView2 Runtime must be installed on Windows.
           EOF
 
           if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

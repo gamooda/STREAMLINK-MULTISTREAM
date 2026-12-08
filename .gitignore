@@ -1,3 +1,6 @@
+src-tauri/target/
+src-tauri/gen/
+src-tauri/.tauri/
 C++/build/
 C++/out/
 build/
@@ -6,3 +9,6 @@ build/
 *.suo
 .DS_Store
 Thumbs.db
+channels.json
+avatars/
+streamlink-multistream.log

@@ -1,0 +1,439 @@
+mod backend;
+mod video_host;
+mod vlc;
+
+use backend::{ChannelEntry, ChannelMeta};
+use reqwest::Client;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use tauri::{AppHandle, Manager, State};
+use tauri::webview::WebviewWindow;
+use video_host::VideoHost;
+use vlc::{PlaybackState, VlcPlayer};
+
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::Foundation::HWND;
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+struct AppState {
+    app_dir: PathBuf,
+    client: Client,
+    channels: Mutex<Vec<ChannelEntry>>,
+    metadata: Mutex<HashMap<String, ChannelMeta>>,
+    player: Mutex<VlcPlayer>,
+    video: Mutex<VideoHost>,
+    session: AtomicU64,
+    current_url: Mutex<Option<String>>,
+    audio_only: AtomicBool,
+    volume: AtomicI32,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NasralStreamer {
+    name: &'static str,
+    urls: &'static [&'static str],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupInfo {
+    ready: bool,
+    error: Option<String>,
+}
+
+const NASRAL: [NasralStreamer; 15] = [
+    NasralStreamer { name: "melharucos", urls: &["https://www.twitch.tv/melharucos", "https://w.tv/kuboeb"] },
+    NasralStreamer { name: "KarmikKoala", urls: &["https://www.twitch.tv/karmikkoala"] },
+    NasralStreamer { name: "VJLinktopgamer", urls: &["https://kick.com/vjlinktopgamer", "https://live.vkvideo.ru/vjlinklive"] },
+    NasralStreamer { name: "Lasqa", urls: &["https://live.vkvideo.ru/lasqa", "https://www.twitch.tv/lasqa"] },
+    NasralStreamer { name: "Praden", urls: &["https://www.twitch.tv/praden", "https://w.tv/praden"] },
+    NasralStreamer { name: "Maddyson", urls: &["https://kick.com/maddyson", "https://w.tv/maddyson"] },
+    NasralStreamer { name: "Dunduk", urls: &["https://www.twitch.tv/dunduk", "https://w.tv/dunduk"] },
+    NasralStreamer { name: "Arrowwoods", urls: &["https://www.twitch.tv/arrowwoods", "https://goodgame.ru/Arrowwood/"] },
+    NasralStreamer { name: "ViktorZu", urls: &["https://www.twitch.tv/viktorzu", "https://live.vkvideo.ru/viktorzu"] },
+    NasralStreamer { name: "Dawgonosik", urls: &["https://www.twitch.tv/Dawgonosik", "https://w.tv/mishamedvedka"] },
+    NasralStreamer { name: "AlinaRinRin", urls: &["https://www.twitch.tv/alinarinrin", "https://live.vkvideo.ru/alinarin"] },
+    NasralStreamer { name: "Charmy_Games", urls: &["https://kick.com/charmy-games", "https://live.vkvideo.ru/charmygames"] },
+    NasralStreamer { name: "nenormova", urls: &["https://www.twitch.tv/nenormova", "https://w.tv/nenormova"] },
+    NasralStreamer { name: "GladValakas", urls: &["https://kick.com/gladvalakaspwnz"] },
+    NasralStreamer { name: "ozon689games3", urls: &["https://kick.com/ozon689games3"] },
+];
+
+#[derive(Debug)]
+struct SetupError(String);
+
+impl std::fmt::Display for SetupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+fn lock<'a, T>(mutex: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, String> {
+    mutex.lock().map_err(|_| "Внутренняя блокировка приложения повреждена".to_string())
+}
+
+fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    app.get_webview_window("main").ok_or_else(|| "Главное окно не найдено".to_string())
+}
+
+#[tauri::command]
+fn get_channels(state: State<'_, AppState>) -> Result<Vec<ChannelEntry>, String> {
+    Ok(lock(&state.channels)?.clone())
+}
+
+#[tauri::command]
+fn get_nasral() -> Vec<NasralStreamer> {
+    NASRAL.to_vec()
+}
+
+#[tauri::command]
+fn get_metadata(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, String> {
+    let metadata = lock(&state.metadata)?;
+    Ok(metadata.values().cloned().collect())
+}
+
+#[tauri::command]
+fn get_startup_info(state: State<'_, AppState>) -> Result<StartupInfo, String> {
+    let player = lock(&state.player)?;
+    Ok(StartupInfo {
+        ready: player.is_ready(),
+        error: player.error(),
+    })
+}
+
+#[tauri::command]
+fn add_channel(raw: String, state: State<'_, AppState>) -> Result<ChannelEntry, String> {
+    let url = backend::normalize_url(&raw)?;
+    let name = backend::channel_name(&url);
+    if name.is_empty() {
+        return Err("Не удалось определить имя канала из ссылки".to_string());
+    }
+    let mut channels = lock(&state.channels)?;
+    if channels.iter().any(|entry| entry.url.eq_ignore_ascii_case(&url)) {
+        return Err("Этот канал уже добавлен".to_string());
+    }
+    let entry = ChannelEntry {
+        name,
+        url,
+        quality: "best".to_string(),
+    };
+    channels.push(entry.clone());
+    backend::save_channels(&state.app_dir, &channels)?;
+    Ok(entry)
+}
+
+#[tauri::command]
+fn delete_channel(url: String, state: State<'_, AppState>) -> Result<(), String> {
+    {
+        let mut channels = lock(&state.channels)?;
+        channels.retain(|entry| entry.url != url);
+        backend::save_channels(&state.app_dir, &channels)?;
+    }
+    lock(&state.metadata)?.remove(&url);
+    let mut current = lock(&state.current_url)?;
+    if current.as_deref() == Some(&url) {
+        state.session.fetch_add(1, Ordering::AcqRel);
+        lock(&state.player)?.stop();
+        lock(&state.video)?.set_visible(false);
+        *current = None;
+        state.audio_only.store(false, Ordering::Release);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_quality(url: String, quality: String, state: State<'_, AppState>) -> Result<(), String> {
+    if !backend::valid_quality(&quality) {
+        return Err("Неизвестное качество потока".to_string());
+    }
+    let mut channels = lock(&state.channels)?;
+    let entry = channels.iter_mut().find(|entry| entry.url == url).ok_or_else(|| "Канал не найден".to_string())?;
+    entry.quality = quality;
+    backend::save_channels(&state.app_dir, &channels)
+}
+
+#[tauri::command]
+async fn refresh_channel(url: String, state: State<'_, AppState>) -> Result<ChannelMeta, String> {
+    let client = state.client.clone();
+    let app_dir = state.app_dir.clone();
+    let meta = backend::refresh_channel(&client, &app_dir, &url).await;
+    lock(&state.metadata)?.insert(url, meta.clone());
+    Ok(meta)
+}
+
+#[tauri::command]
+async fn refresh_all(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, String> {
+    let urls = lock(&state.channels)?.iter().map(|entry| entry.url.clone()).collect::<Vec<_>>();
+    let client = state.client.clone();
+    let app_dir = state.app_dir.clone();
+    let mut results = Vec::with_capacity(urls.len());
+    for url in urls {
+        let meta = backend::refresh_channel(&client, &app_dir, &url).await;
+        lock(&state.metadata)?.insert(url, meta.clone());
+        results.push(meta);
+    }
+    Ok(results)
+}
+
+#[tauri::command]
+async fn play_stream(url: String, quality: Option<String>, state: State<'_, AppState>) -> Result<String, String> {
+    let selected_quality = if let Some(quality) = quality {
+        quality
+    } else {
+        lock(&state.channels)?
+            .iter()
+            .find(|entry| entry.url == url)
+            .map(|entry| entry.quality.clone())
+            .unwrap_or_else(|| "best".to_string())
+    };
+    if !backend::valid_quality(&selected_quality) {
+        return Err("Неизвестное качество потока".to_string());
+    }
+    let (platform, supported) = backend::platform_for_url(&url);
+    if !supported {
+        return Err(format!("{platform} пока нельзя воспроизвести через Streamlink"));
+    }
+    {
+        let metadata = lock(&state.metadata)?;
+        let meta = metadata.get(&url).ok_or_else(|| "Сначала дождись проверки эфира".to_string())?;
+        if !meta.status_known || !meta.is_live {
+            return Err("Канал сейчас не в эфире".to_string());
+        }
+    }
+
+    let session = state.session.fetch_add(1, Ordering::AcqRel) + 1;
+    let app_dir = state.app_dir.clone();
+    let stream_url = backend::resolve_stream(&app_dir, &url, &selected_quality).await?;
+    if state.session.load(Ordering::Acquire) != session {
+        return Err("Запуск потока отменён".to_string());
+    }
+
+    let volume = state.volume.load(Ordering::Acquire);
+    lock(&state.player)?.open_stream(&stream_url, volume)?;
+    if state.session.load(Ordering::Acquire) != session {
+        lock(&state.player)?.stop();
+        return Err("Запуск потока отменён".to_string());
+    }
+    *lock(&state.current_url)? = Some(url);
+    state.audio_only.store(selected_quality == "audio_only", Ordering::Release);
+    lock(&state.video)?.set_visible(true);
+    Ok(stream_url)
+}
+
+#[tauri::command]
+fn stop_stream(state: State<'_, AppState>) -> Result<(), String> {
+    state.session.fetch_add(1, Ordering::AcqRel);
+    lock(&state.player)?.stop();
+    lock(&state.video)?.set_visible(false);
+    *lock(&state.current_url)? = None;
+    state.audio_only.store(false, Ordering::Release);
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_pause(state: State<'_, AppState>) -> Result<bool, String> {
+    let player = lock(&state.player)?;
+    let current = player.state(state.audio_only.load(Ordering::Acquire)).paused;
+    drop(player);
+    lock(&state.player)?.set_paused(!current)
+}
+
+#[tauri::command]
+fn set_volume(value: i32, state: State<'_, AppState>) -> Result<i32, String> {
+    let volume = value.clamp(0, 100);
+    state.volume.store(volume, Ordering::Release);
+    lock(&state.player)?.set_volume(volume)?;
+    Ok(volume)
+}
+
+#[tauri::command]
+fn get_playback_state(state: State<'_, AppState>) -> Result<PlaybackState, String> {
+    let player = lock(&state.player)?;
+    Ok(player.state(state.audio_only.load(Ordering::Acquire)))
+}
+
+#[tauri::command]
+fn set_video_bounds(x: i32, y: i32, width: i32, height: i32, state: State<'_, AppState>) -> Result<(), String> {
+    lock(&state.video)?.set_bounds(x, y, width, height);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_video_visible(visible: bool, state: State<'_, AppState>) -> Result<(), String> {
+    lock(&state.video)?.set_visible(visible);
+    Ok(())
+}
+
+#[tauri::command]
+fn window_minimize(app: AppHandle) -> Result<(), String> {
+    main_window(&app)?.minimize().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(app: AppHandle) -> Result<bool, String> {
+    let window = main_window(&app)?;
+    let maximized = window.is_maximized().map_err(|error| error.to_string())?;
+    if maximized {
+        window.unmaximize().map_err(|error| error.to_string())?;
+    } else {
+        window.maximize().map_err(|error| error.to_string())?;
+    }
+    Ok(!maximized)
+}
+
+#[tauri::command]
+fn window_toggle_fullscreen(fullscreen: bool, app: AppHandle) -> Result<(), String> {
+    main_window(&app)?.set_fullscreen(fullscreen).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_close(app: AppHandle) -> Result<(), String> {
+    main_window(&app)?.close().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let parsed = url::Url::parse(&url).map_err(|_| "Некорректная ссылка".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Разрешены только HTTP- и HTTPS-ссылки".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::ptr::null;
+        let operation = "open".encode_utf16().chain(std::iter::once(0)).collect::<Vec<_>>();
+        let target = url.encode_utf16().chain(std::iter::once(0)).collect::<Vec<_>>();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (result as isize) <= 32 {
+            return Err("Windows не смог открыть ссылку в браузере".to_string());
+        }
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Err("Открытие внешних ссылок поддерживается в Windows-сборке".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn create_video_host(window: &WebviewWindow) -> Result<VideoHost, String> {
+    let handle = window.hwnd().map_err(|error| error.to_string())?;
+    let parent = handle.0 as HWND;
+    VideoHost::new(parent)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn create_video_host(_: &WebviewWindow) -> Result<VideoHost, String> {
+    Err("Видеоповерхность поддерживается только в Windows-сборке".to_string())
+}
+
+fn smoke_test() -> i32 {
+    let app_dir = match backend::app_directory() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    match VlcPlayer::new(&app_dir) {
+        Ok(mut player) => {
+            player.shutdown();
+            println!("VLC initialized successfully");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
+fn main() {
+    if std::env::args().any(|argument| argument == "--smoke-test") {
+        std::process::exit(smoke_test());
+    }
+
+    let builder = tauri::Builder::default()
+        .setup(|app| {
+            let app_dir = backend::app_directory().map_err(SetupError)?;
+            let client = backend::http_client().map_err(SetupError)?;
+            let channels = backend::load_channels(&app_dir);
+            let window = app.get_webview_window("main").ok_or_else(|| SetupError("Главное окно Tauri не найдено".to_string()))?;
+            let video = create_video_host(&window).map_err(SetupError)?;
+            video_host::set_app_handle(app.handle().clone());
+
+            let mut player = match VlcPlayer::new(&app_dir) {
+                Ok(player) => player,
+                Err(error) => {
+                    backend::write_log(&app_dir, &format!("VLC initialization failed: {error}"));
+                    VlcPlayer::failed(error)
+                }
+            };
+            if player.is_ready() {
+                if let Err(error) = player.set_hwnd(video.video_hwnd()) {
+                    backend::write_log(&app_dir, &format!("VLC HWND binding failed: {error}"));
+                    player = VlcPlayer::failed(error);
+                }
+            }
+            video.set_visible(false);
+
+            app.manage(AppState {
+                app_dir,
+                client,
+                channels: Mutex::new(channels),
+                metadata: Mutex::new(HashMap::new()),
+                player: Mutex::new(player),
+                video: Mutex::new(video),
+                session: AtomicU64::new(0),
+                current_url: Mutex::new(None),
+                audio_only: AtomicBool::new(false),
+                volume: AtomicI32::new(80),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_channels,
+            get_nasral,
+            get_metadata,
+            get_startup_info,
+            add_channel,
+            delete_channel,
+            set_quality,
+            refresh_channel,
+            refresh_all,
+            play_stream,
+            stop_stream,
+            toggle_pause,
+            set_volume,
+            get_playback_state,
+            set_video_bounds,
+            set_video_visible,
+            window_minimize,
+            window_toggle_maximize,
+            window_toggle_fullscreen,
+            window_close,
+            open_external
+        ]);
+
+    if let Err(error) = builder.run(tauri::generate_context!()) {
+        eprintln!("Application startup failed: {error}");
+        std::process::exit(1);
+    }
+}

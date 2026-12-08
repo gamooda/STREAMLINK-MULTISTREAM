@@ -1,0 +1,324 @@
+use libloading::Library;
+use std::ffi::{c_char, c_void, CString};
+use std::path::Path;
+
+type Instance = *mut c_void;
+type Player = *mut c_void;
+type Media = *mut c_void;
+type NewInstance = unsafe extern "C" fn(i32, *const *const c_char) -> Instance;
+type ReleaseInstance = unsafe extern "C" fn(Instance);
+type NewPlayer = unsafe extern "C" fn(Instance) -> Player;
+type ReleasePlayer = unsafe extern "C" fn(Player);
+type StopPlayer = unsafe extern "C" fn(Player);
+type SetHwnd = unsafe extern "C" fn(Player, *mut c_void);
+type NewLocation = unsafe extern "C" fn(Instance, *const c_char) -> Media;
+type SetMedia = unsafe extern "C" fn(Player, Media);
+type ReleaseMedia = unsafe extern "C" fn(Media);
+type SetVolume = unsafe extern "C" fn(Player, i32) -> i32;
+type PlayPlayer = unsafe extern "C" fn(Player) -> i32;
+type GetTime = unsafe extern "C" fn(Player) -> i64;
+type GetSize = unsafe extern "C" fn(Player, u32, *mut u32, *mut u32) -> i32;
+type GetState = unsafe extern "C" fn(Player) -> i32;
+type SetPause = unsafe extern "C" fn(Player, i32);
+
+#[derive(Clone, Copy)]
+struct Functions {
+    new_instance: NewInstance,
+    release_instance: ReleaseInstance,
+    new_player: NewPlayer,
+    release_player: ReleasePlayer,
+    stop_player: StopPlayer,
+    set_hwnd: SetHwnd,
+    new_location: NewLocation,
+    set_media: SetMedia,
+    release_media: ReleaseMedia,
+    set_volume: SetVolume,
+    play_player: PlayPlayer,
+    get_time: GetTime,
+    get_size: GetSize,
+    get_state: GetState,
+    set_pause: SetPause,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackState {
+    pub ready: bool,
+    pub has_time: bool,
+    pub has_video: bool,
+    pub paused: bool,
+    pub error: Option<String>,
+}
+
+pub struct VlcPlayer {
+    _core: Option<Library>,
+    _library: Option<Library>,
+    functions: Option<Functions>,
+    instance: Instance,
+    player: Player,
+    error: Option<String>,
+    paused: bool,
+    volume: i32,
+}
+
+unsafe impl Send for VlcPlayer {}
+
+impl VlcPlayer {
+    pub fn new(app_dir: &Path) -> Result<Self, String> {
+        let core_path = app_dir.join("libvlccore.dll");
+        let library_path = app_dir.join("libvlc.dll");
+        if !core_path.is_file() {
+            return Err(format!("Не найден файл: {}", core_path.display()));
+        }
+        if !library_path.is_file() {
+            return Err(format!("Не найден файл: {}", library_path.display()));
+        }
+
+        let plugin_path = if app_dir.join("vlc").join("plugins").is_dir() {
+            app_dir.join("vlc").join("plugins")
+        } else {
+            app_dir.join("plugins")
+        };
+        if !plugin_path.is_dir() {
+            return Err(format!("Не найдена папка плагинов VLC: {}", plugin_path.display()));
+        }
+
+        std::env::set_var("VLC_PLUGIN_PATH", &plugin_path);
+        set_dll_directory(app_dir)?;
+
+        let core = unsafe { Library::new(&core_path) }
+            .map_err(|error| format!("Не удалось загрузить libvlccore.dll: {error}"))?;
+        let library = unsafe { Library::new(&library_path) }
+            .map_err(|error| format!("Не удалось загрузить libvlc.dll: {error}"))?;
+
+        let functions = unsafe {
+            Functions {
+                new_instance: symbol(&library, b"libvlc_new\0")?,
+                release_instance: symbol(&library, b"libvlc_release\0")?,
+                new_player: symbol(&library, b"libvlc_media_player_new\0")?,
+                release_player: symbol(&library, b"libvlc_media_player_release\0")?,
+                stop_player: symbol(&library, b"libvlc_media_player_stop\0")?,
+                set_hwnd: symbol(&library, b"libvlc_media_player_set_hwnd\0")?,
+                new_location: symbol(&library, b"libvlc_media_new_location\0")?,
+                set_media: symbol(&library, b"libvlc_media_player_set_media\0")?,
+                release_media: symbol(&library, b"libvlc_media_release\0")?,
+                set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
+                play_player: symbol(&library, b"libvlc_media_player_play\0")?,
+                get_time: symbol(&library, b"libvlc_media_player_get_time\0")?,
+                get_size: symbol(&library, b"libvlc_video_get_size\0")?,
+                get_state: symbol(&library, b"libvlc_media_player_get_state\0")?,
+                set_pause: symbol(&library, b"libvlc_media_player_set_pause\0")?,
+            }
+        };
+
+        let arguments = [
+            CString::new("--no-video-title-show").unwrap(),
+            CString::new("--quiet").unwrap(),
+            CString::new("--network-caching=1000").unwrap(),
+        ];
+        let pointers = arguments.iter().map(|value| value.as_ptr()).collect::<Vec<_>>();
+        let instance = unsafe { (functions.new_instance)(pointers.len() as i32, pointers.as_ptr()) };
+        if instance.is_null() {
+            return Err("libvlc_new не смог создать VLC instance".to_string());
+        }
+
+        let player = unsafe { (functions.new_player)(instance) };
+        if player.is_null() {
+            unsafe { (functions.release_instance)(instance) };
+            return Err("libvlc_media_player_new вернул пустой указатель".to_string());
+        }
+
+        unsafe {
+            (functions.set_volume)(player, 80);
+        }
+
+        Ok(Self {
+            _core: Some(core),
+            _library: Some(library),
+            functions: Some(functions),
+            instance,
+            player,
+            error: None,
+            paused: false,
+            volume: 80,
+        })
+    }
+
+    pub fn failed(error: String) -> Self {
+        Self {
+            _core: None,
+            _library: None,
+            functions: None,
+            instance: std::ptr::null_mut(),
+            player: std::ptr::null_mut(),
+            error: Some(error),
+            paused: false,
+            volume: 80,
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.functions.is_some() && !self.player.is_null()
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+
+    pub fn set_hwnd(&mut self, hwnd: *mut c_void) -> Result<(), String> {
+        let functions = self.functions.ok_or_else(|| self.error.clone().unwrap_or_else(|| "VLC не инициализирован".to_string()))?;
+        if self.player.is_null() {
+            return Err("VLC player не создан".to_string());
+        }
+        unsafe {
+            (functions.set_hwnd)(self.player, hwnd);
+        }
+        Ok(())
+    }
+
+    pub fn open_stream(&mut self, url: &str, volume: i32) -> Result<(), String> {
+        let functions = self.functions.ok_or_else(|| self.error.clone().unwrap_or_else(|| "VLC не инициализирован".to_string()))?;
+        if self.player.is_null() || self.instance.is_null() {
+            return Err("VLC player не создан".to_string());
+        }
+        let location = CString::new(url).map_err(|_| "URL содержит недопустимый символ".to_string())?;
+        unsafe {
+            (functions.stop_player)(self.player);
+            let media = (functions.new_location)(self.instance, location.as_ptr());
+            if media.is_null() {
+                return Err("VLC не смог создать объект потока".to_string());
+            }
+            (functions.set_media)(self.player, media);
+            (functions.release_media)(media);
+            self.volume = volume.clamp(0, 100);
+            (functions.set_volume)(self.player, self.volume);
+            if (functions.play_player)(self.player) != 0 {
+                return Err("VLC не смог запустить поток".to_string());
+            }
+        }
+        self.paused = false;
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        if let (Some(functions), false) = (self.functions, self.player.is_null()) {
+            unsafe {
+                (functions.stop_player)(self.player);
+            }
+        }
+        self.paused = false;
+    }
+
+    pub fn set_paused(&mut self, paused: bool) -> Result<bool, String> {
+        let functions = self.functions.ok_or_else(|| self.error.clone().unwrap_or_else(|| "VLC не инициализирован".to_string()))?;
+        if self.player.is_null() {
+            return Err("VLC player не создан".to_string());
+        }
+        unsafe {
+            (functions.set_pause)(self.player, if paused { 1 } else { 0 });
+        }
+        self.paused = paused;
+        Ok(self.paused)
+    }
+
+    pub fn set_volume(&mut self, volume: i32) -> Result<i32, String> {
+        let functions = self.functions.ok_or_else(|| self.error.clone().unwrap_or_else(|| "VLC не инициализирован".to_string()))?;
+        if self.player.is_null() {
+            return Err("VLC player не создан".to_string());
+        }
+        self.volume = volume.clamp(0, 100);
+        unsafe {
+            (functions.set_volume)(self.player, self.volume);
+        }
+        Ok(self.volume)
+    }
+
+    pub fn state(&self, audio_only: bool) -> PlaybackState {
+        let Some(functions) = self.functions else {
+            return PlaybackState {
+                ready: false,
+                has_time: false,
+                has_video: false,
+                paused: false,
+                error: self.error.clone(),
+            };
+        };
+        if self.player.is_null() {
+            return PlaybackState {
+                ready: false,
+                has_time: false,
+                has_video: false,
+                paused: false,
+                error: self.error.clone(),
+            };
+        }
+        let native_state = unsafe { (functions.get_state)(self.player) };
+        let dynamic_error = if native_state == 7 {
+            Some("VLC сообщает об ошибке потока".to_string())
+        } else if native_state == 6 {
+            Some("Поток завершился".to_string())
+        } else {
+            self.error.clone()
+        };
+        let has_time = unsafe { (functions.get_time)(self.player) > 0 };
+        let mut width = 0;
+        let mut height = 0;
+        let has_video = unsafe {
+            (functions.get_size)(self.player, 0, &mut width, &mut height) == 0 && width > 0 && height > 0
+        };
+        PlaybackState {
+            ready: true,
+            has_time,
+            has_video: if audio_only { false } else { has_video },
+            paused: self.paused,
+            error: dynamic_error,
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        if let Some(functions) = self.functions.take() {
+            unsafe {
+                if !self.player.is_null() {
+                    (functions.stop_player)(self.player);
+                    (functions.set_hwnd)(self.player, std::ptr::null_mut());
+                    (functions.release_player)(self.player);
+                    self.player = std::ptr::null_mut();
+                }
+                if !self.instance.is_null() {
+                    (functions.release_instance)(self.instance);
+                    self.instance = std::ptr::null_mut();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for VlcPlayer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+unsafe fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T, String> {
+    library.get::<T>(name)
+        .map(|symbol| *symbol)
+        .map_err(|error| format!("Не найдена функция VLC {}: {error}", String::from_utf8_lossy(name)))
+}
+
+#[cfg(windows)]
+fn set_dll_directory(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
+    let wide = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let result = unsafe { SetDllDirectoryW(wide.as_ptr()) };
+    if result == 0 {
+        Err("Windows не смог установить каталог DLL для VLC".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn set_dll_directory(_: &Path) -> Result<(), String> {
+    Ok(())
+}
