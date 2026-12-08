@@ -193,7 +193,8 @@ async fn refresh_twitch(client: &Client, meta: &mut ChannelMeta) {
             if let Ok(root) = response.json::<Value>().await {
                 if let Some(user) = root.pointer("/data/user").filter(|value| value.is_object()) {
                     meta.avatar_url = value_string(user, &["profileImageURL"]).unwrap_or_default();
-                    let stream = user.get("stream").unwrap_or(&Value::Null);
+                    let empty = Value::Null;
+                    let stream = user.get("stream").unwrap_or(&empty);
                     meta.status_known = true;
                     meta.is_live = stream.is_object() && !stream.is_null();
                     meta.title = value_string(stream, &["title"]).unwrap_or_default();
@@ -273,13 +274,14 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
             continue;
         };
 
+        let empty = Value::Null;
         let channel = root.get("channel").or_else(|| root.pointer("/data/channel")).unwrap_or(&root);
         let user = root.get("user")
             .or_else(|| channel.get("user"))
             .or_else(|| channel.get("broadcaster_user"))
             .or_else(|| root.get("broadcaster_user"))
             .or_else(|| root.pointer("/data/user"))
-            .unwrap_or(&Value::Null);
+            .unwrap_or(&empty);
 
         if let Some(avatar) = value_string(user, &[
             "profile_pic",
@@ -309,7 +311,7 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
         let livestream = channel.get("livestream")
             .or_else(|| root.get("livestream"))
             .or_else(|| root.pointer("/data/livestream"))
-            .unwrap_or(&Value::Null);
+            .unwrap_or(&empty);
         let live_flag = channel.get("is_live").and_then(Value::as_bool)
             .or_else(|| root.get("is_live").and_then(Value::as_bool));
         meta.status_known = true;
