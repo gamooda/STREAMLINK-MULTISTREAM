@@ -12,8 +12,14 @@ body { background: transparent !important; }
 .overlay-title { overflow: hidden; color: #fff; font-size: 18px; line-height: 1.35; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .overlay-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; overflow: hidden; color: rgba(255,255,255,.78); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 #overlay-category { overflow: hidden; color: #c6a5ff; text-overflow: ellipsis; }
-.overlay-live { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; margin-top: 2px; padding: 6px 9px; color: #fff; background: rgba(221,38,38,.88); border-radius: 4px; font-size: 10px; font-weight: 800; letter-spacing: .8px; text-shadow: none; }
+.overlay-live { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; margin-top: 2px; padding: 6px 9px; color: #fff; background: rgba(221,38,38,.88); border: 0; border-radius: 4px; font-size: 10px; font-weight: 800; letter-spacing: .8px; text-shadow: none; cursor: pointer; }
+.overlay-live:hover:not(:disabled) { background: #ed3030; }
+.overlay-live:disabled { opacity: .45; cursor: default; }
 .overlay-live span { width: 7px; height: 7px; border-radius: 50%; background: #fff; }
+.overlay-center-indicator { position: absolute; top: 50%; left: 50%; z-index: 3; display: grid; place-items: center; width: 82px; height: 82px; padding: 0; color: #fff; background: rgba(0,0,0,.48); border: 1px solid rgba(255,255,255,.24); border-radius: 50%; opacity: 0; visibility: hidden; transform: translate(-50%,-50%) scale(.94); transition: opacity .22s ease, transform .22s ease, visibility .22s ease; cursor: pointer; pointer-events: none; }
+.overlay-center-indicator.visible { opacity: 1; visibility: visible; transform: translate(-50%,-50%) scale(1); pointer-events: auto; }
+.overlay-center-indicator.fade-out { opacity: 0; transform: translate(-50%,-50%) scale(1.12); pointer-events: none; }
+.overlay-center-indicator svg { width: 34px; height: 34px; fill: #fff; stroke: none; }
 .overlay-control-group { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .overlay-button { display: grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; padding: 0; color: #fff; background: rgba(25,25,29,.76); border: 1px solid rgba(255,255,255,.16); border-radius: 7px; cursor: pointer; backdrop-filter: blur(8px); }
 .overlay-button:hover { background: rgba(60,50,78,.9); border-color: rgba(185,140,255,.75); }

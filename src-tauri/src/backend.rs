@@ -18,7 +18,7 @@ use url::Url;
 
 const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const QUALITIES: [&str; 7] = ["best", "1080p60", "720p60", "480p30", "360p30", "160p30", "audio_only"];
-const AVATAR_CACHE_VERSION: u64 = 2;
+const AVATAR_CACHE_VERSION: u64 = 3;
 const AVATAR_CACHE_TTL_SECONDS: u64 = 21600;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -379,7 +379,7 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
                     }
                 }
                 if meta.avatar_url.is_empty() {
-                    if let Ok(field_pattern) = Regex::new(r#"(?i)"(?:profile_pic|profile_picture|profile_pic_url|profile_picture_url|profilepicture|profilepictureurl|avatar_url|avatar)"\s*:\s*"([^"]+)""#) {
+                    if let Ok(field_pattern) = Regex::new(r#"(?i)"(?:profile_pic|profile_picture|profile_pic_url|profile_picture_url|profilepicture|profilepictureurl|avatar_url|avatar|profile_photo_url)"\s*:\s*"([^"]+)""#) {
                         if let Some(found) = field_pattern.captures(&normalized).and_then(|capture| capture.get(1)) {
                             if let Some(url) = normalize_kick_url(found.as_str()) {
                                 meta.avatar_url = url;

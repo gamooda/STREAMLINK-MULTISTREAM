@@ -721,6 +721,11 @@ $("titlebar").addEventListener("pointerdown", event => {
   if (event.button !== 0 || event.target.closest(".window-actions,button")) return;
   currentWindow.startDragging().catch(() => {});
 });
+$("titlebar").addEventListener("dblclick", event => {
+  if (event.target.closest(".window-actions,button")) return;
+  invoke("window_toggle_maximize").catch(() => {});
+});
+document.addEventListener("contextmenu", event => event.preventDefault());
 $("minimize").addEventListener("click", () => invoke("window_minimize"));
 $("maximize").addEventListener("click", () => invoke("window_toggle_maximize"));
 $("close").addEventListener("click", () => invoke("window_close"));
@@ -783,6 +788,17 @@ $("empty-quality").addEventListener("change", async () => {
   }
 });
 listen("player-overlay-toggle-pause", togglePause);
+listen("player-overlay-go-live", async () => {
+  if (!activeUrl || !playbackReady) return;
+  setVideoMessage("Переход к прямому эфиру…", true);
+  try {
+    await invoke("go_live");
+    setVideoMessage("", false);
+    await updateVideoBounds();
+  } catch (error) {
+    setVideoMessage(String(error));
+  }
+});
 listen("player-overlay-toggle-fullscreen", () => {
   if (playbackReady) toggleFullscreen();
 });

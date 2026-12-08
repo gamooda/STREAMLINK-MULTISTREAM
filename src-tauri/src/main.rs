@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::ptr::null_mut;
 use std::time::Duration;
 use tokio::process::Child;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, State};
 use tauri::webview::WebviewWindow;
 use video_host::VideoHost;
 use vlc::{PlaybackState, VlcPlayer};
@@ -88,6 +88,25 @@ impl std::fmt::Display for SetupError {
 }
 
 impl std::error::Error for SetupError {}
+
+fn terminate_streamlink_child(child: &mut Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x08000000)
+                .status();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child.start_kill();
+        }
+    } else {
+        let _ = child.start_kill();
+    }
+}
 
 fn lock<'a, T>(mutex: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, String> {
     mutex.lock().map_err(|_| "Внутренняя блокировка приложения повреждена".to_string())
@@ -164,7 +183,7 @@ fn delete_channel(url: String, state: State<'_, AppState>) -> Result<(), String>
         state.session.fetch_add(1, Ordering::AcqRel);
         lock(&state.player)?.stop();
         if let Some(mut child) = lock(&state.streamlink)?.take() {
-            let _ = child.start_kill();
+            terminate_streamlink_child(&mut child);
         }
         if let Some(video) = lock(&state.video)?.as_ref() {
             video.set_visible(false);
@@ -244,7 +263,7 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
     let session = state.session.fetch_add(1, Ordering::AcqRel) + 1;
     let app_dir = state.app_dir.clone();
     if let Some(mut previous) = lock(&state.streamlink)?.take() {
-        let _ = previous.start_kill();
+        terminate_streamlink_child(&mut previous);
     }
     let (mut streamlink_child, stream_url) = match backend::start_streamlink_proxy(&app_dir, &url, &selected_quality).await {
         Ok(result) => result,
@@ -298,7 +317,7 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
         return Err("Запуск потока отменён".to_string());
     }
     if let Some(mut previous) = lock(&state.streamlink)?.replace(streamlink_child) {
-        let _ = previous.start_kill();
+        terminate_streamlink_child(&mut previous);
     }
     *lock(&state.current_url)? = Some(url);
     state.audio_only.store(selected_quality == "audio_only", Ordering::Release);
@@ -310,7 +329,7 @@ fn stop_stream(state: State<'_, AppState>) -> Result<(), String> {
     state.session.fetch_add(1, Ordering::AcqRel);
     lock(&state.player)?.stop();
     if let Some(mut child) = lock(&state.streamlink)?.take() {
-        let _ = child.start_kill();
+        terminate_streamlink_child(&mut child);
     }
     if let Some(video) = lock(&state.video)?.as_ref() {
         video.set_visible(false);
@@ -403,6 +422,12 @@ fn window_toggle_maximize(app: AppHandle) -> Result<bool, String> {
 #[tauri::command]
 fn window_toggle_fullscreen(fullscreen: bool, app: AppHandle) -> Result<(), String> {
     main_window(&app)?.set_fullscreen(fullscreen).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn go_live(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let url = lock(&state.current_url)?.clone().ok_or_else(|| "Сейчас нет активного потока".to_string())?;
+    play_stream(url, None, app, state).await
 }
 
 #[tauri::command]
@@ -620,12 +645,31 @@ fn main() {
             window_minimize,
             window_toggle_maximize,
             window_toggle_fullscreen,
+            go_live,
             window_close,
             open_external
         ]);
 
     startup_log("Tauri event loop starting");
-    if let Err(error) = builder.run(tauri::generate_context!()) {
+    if let Err(error) = builder.run(|app, event| {
+        if matches!(event, RunEvent::Exit) {
+            startup_log("Application exit: terminating Streamlink process tree");
+            let state = app.state::<AppState>();
+            if let Ok(mut streamlink) = state.streamlink.lock() {
+                if let Some(mut child) = streamlink.take() {
+                    terminate_streamlink_child(&mut child);
+                }
+            }
+            if let Ok(mut player) = state.player.lock() {
+                player.shutdown();
+            }
+            if let Ok(video) = state.video.lock() {
+                if let Some(video) = video.as_ref() {
+                    video.set_visible(false);
+                }
+            }
+        }
+    }) {
         startup_log(&format!("Application startup failed: {error}"));
         eprintln!("Application startup failed: {error}");
         std::process::exit(1);

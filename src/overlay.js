@@ -6,6 +6,8 @@ let lastVolume = 80;
 let clickTimer = 0;
 let leaveTimer = 0;
 let currentVolume = 80;
+let wasPaused = false;
+let pauseFadeTimer = 0;
 const playerIcons = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M7 4.8a1 1 0 0 1 1.5-.86l11 7.2a1 1 0 0 1 0 1.72l-11 7.2A1 1 0 0 1 7 19.2z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M6 5.5A1.5 1.5 0 0 1 7.5 4h2A1.5 1.5 0 0 1 11 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2A1.5 1.5 0 0 1 6 18.5zM14 5.5A1.5 1.5 0 0 1 15.5 4h2A1.5 1.5 0 0 1 19 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
@@ -38,6 +40,19 @@ async function applyVolume(value) {
 function setPaused(paused) {
   setPlayerIcon("overlay-play-icon", paused ? playerIcons.play : playerIcons.pause);
   $("overlay-play").setAttribute("aria-label", paused ? "Продолжить" : "Пауза");
+  const indicator = $("overlay-center-indicator");
+  if (pauseFadeTimer) clearTimeout(pauseFadeTimer);
+  indicator.classList.remove("fade-out", "visible");
+  if (paused) {
+    indicator.innerHTML = playerIcons.pause;
+    indicator.classList.add("visible");
+  } else if (wasPaused) {
+    indicator.innerHTML = playerIcons.play;
+    indicator.classList.add("visible");
+    requestAnimationFrame(() => indicator.classList.add("fade-out"));
+    pauseFadeTimer = setTimeout(() => indicator.classList.remove("visible", "fade-out"), 650);
+  }
+  wasPaused = paused;
 }
 function setFullscreen(fullscreen) {
   setPlayerIcon("overlay-fullscreen-icon", fullscreen ? playerIcons.exitFullscreen : playerIcons.fullscreen);
@@ -65,6 +80,7 @@ function updateInfo(info) {
   $("overlay-category").textContent = info.category ? "• " + info.category : "";
   $("overlay-separator").style.display = info.platform ? "" : "none";
   $("overlay-live").style.display = info.isLive ? "inline-flex" : "none";
+  $("overlay-live").disabled = !info.isLive;
 }
 $("overlay-root").addEventListener("pointermove", showControls);
 $("overlay-root").addEventListener("pointerenter", showControls);
@@ -87,6 +103,15 @@ $("overlay-root").addEventListener("dblclick", event => {
   if (clickTimer) clearTimeout(clickTimer);
   clickTimer = 0;
   emit("player-overlay-toggle-fullscreen").catch(() => {});
+});
+$("overlay-live").addEventListener("click", event => {
+  event.stopPropagation();
+  emit("player-overlay-go-live").catch(() => {});
+  showControls();
+});
+$("overlay-center-indicator").addEventListener("click", event => {
+  event.stopPropagation();
+  emit("player-overlay-toggle-pause").catch(() => {});
 });
 $("overlay-play").addEventListener("click", event => {
   event.stopPropagation();
@@ -126,4 +151,5 @@ Promise.all([invoke("get_global_quality"), invoke("get_volume")]).then(([quality
   $("overlay-quality").value = quality;
   updateVolume(volume);
 }).catch(() => {});
+document.addEventListener("contextmenu", event => event.preventDefault());
 emit("player-overlay-ready").catch(() => {});
