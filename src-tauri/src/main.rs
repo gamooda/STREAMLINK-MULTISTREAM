@@ -243,8 +243,8 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
             backend::write_log(&app_dir, "Playback: requesting native video surface on the main thread");
             let created = create_video_host_on_main_thread(&window)?;
             backend::write_log(&app_dir, "Playback: native video surface created on the main thread");
-            if !created.has_overlay() {
-                backend::write_log(&app_dir, "Playback: native control overlay unavailable; continuing with video-only surface");
+            if let Some(error) = created.overlay_error() {
+                backend::write_log(&app_dir, &format!("Playback: native control overlay unavailable (Win32 error {error}); continuing with video-only surface"));
             }
             created.set_visible(false);
             *video = Some(created);
