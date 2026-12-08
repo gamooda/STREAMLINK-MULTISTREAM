@@ -223,7 +223,13 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
 
     let session = state.session.fetch_add(1, Ordering::AcqRel) + 1;
     let app_dir = state.app_dir.clone();
-    let stream_url = backend::resolve_stream(&app_dir, &url, &selected_quality).await?;
+    let stream_url = match backend::resolve_stream(&app_dir, &url, &selected_quality).await {
+        Ok(stream_url) => stream_url,
+        Err(error) => {
+            backend::write_log(&app_dir, &format!("Playback: Streamlink resolution failed: {error}"));
+            return Err(error);
+        }
+    };
     if state.session.load(Ordering::Acquire) != session {
         return Err("Запуск потока отменён".to_string());
     }
@@ -251,7 +257,11 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
             backend::write_log(&app_dir, "Playback: VLC connected to the native video surface");
             *player = initialized;
         }
-        player.open_stream(&stream_url, volume)?;
+        if let Err(error) = player.open_stream(&stream_url, volume) {
+            backend::write_log(&app_dir, &format!("Playback: VLC could not open stream: {error}"));
+            return Err(error);
+        }
+        backend::write_log(&app_dir, "Playback: VLC accepted the resolved stream URL");
     }
     if state.session.load(Ordering::Acquire) != session {
         lock(&state.player)?.stop();
@@ -259,9 +269,6 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
     }
     *lock(&state.current_url)? = Some(url);
     state.audio_only.store(selected_quality == "audio_only", Ordering::Release);
-    if let Some(video) = lock(&state.video)?.as_ref() {
-        video.set_visible(true);
-    }
     Ok(stream_url)
 }
 

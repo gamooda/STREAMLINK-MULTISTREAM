@@ -8,7 +8,7 @@ use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
-    WNDCLASSW, CS_DBLCLKS, MA_NOACTIVATE, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    WNDCLASSW, CS_DBLCLKS, MA_NOACTIVATE, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
     LWA_ALPHA, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEACTIVATE, WS_CHILD, WS_CLIPCHILDREN,
     WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE,
 };
@@ -112,7 +112,7 @@ impl VideoHost {
                 y,
                 width,
                 height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE,
             );
             SetWindowPos(
                 self.overlay,
@@ -121,7 +121,7 @@ impl VideoHost {
                 y,
                 width,
                 height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE,
             );
         }
     }

@@ -1,5 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const listen = window.__TAURI__.event.listen;
+const currentWindow = window.__TAURI__.window.getCurrentWindow();
 const $ = id => document.getElementById(id);
 const qualities = ["best", "1080p60", "720p60", "480p30", "360p30", "160p30", "audio_only"];
 const metadata = new Map();
@@ -9,6 +10,7 @@ const nasralQuality = new Map();
 let channels = [];
 let nasral = [];
 let activeUrl = "";
+let playbackReady = false;
 let nasralExpanded = false;
 let nasralChecked = false;
 let nasralRefreshing = false;
@@ -62,8 +64,8 @@ const svgPaths = {
   trash: '<path d="M4 7h16M10 11v7m4-7v7M6 7l1 14h10l1-14M9 7V4h6v3"/>'
 };
 
-function icon(path) {
-  return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '" fill="currentColor"/></svg>';
+function icon(markup) {
+  return '<svg viewBox="0 0 24 24" aria-hidden="true">' + markup + '</svg>';
 }
 
 function platformKey(url) {
@@ -195,7 +197,7 @@ function createNasralCard(streamer) {
   }
 
   actions.append(quality, platforms);
-  card.append(avatarWrap, textColumn, actions);
+  card.append(avatarWrap, name, actions);
 
   nasralCards.set(streamer.name, {card, avatar, name, spinner, quality, buttons, streamer});
   updateNasralCard(streamer.name);
@@ -470,12 +472,14 @@ function hideVideoMessage() {
 }
 
 function setControlsEnabled(enabled) {
+  playbackReady = enabled;
+  $("control-bar").classList.toggle("hidden", !enabled);
   $("play-pause").disabled = !enabled;
   $("mute").disabled = !enabled;
   $("volume").disabled = !enabled;
   $("fullscreen").disabled = !enabled;
   $("play-pause").innerHTML = icon(enabled ? svgPaths.pause : svgPaths.play);
-  $("playback-label").textContent = enabled ? "Воспроизведение" : "Нет активного потока";
+  if (!enabled) $("playback-label").textContent = "Нет активного потока";
 }
 
 async function startStream(url, quality = "best") {
@@ -488,8 +492,13 @@ async function startStream(url, quality = "best") {
     clearInterval(playbackTimer);
     playbackTimer = 0;
   }
+  if (controlsTimer) {
+    clearTimeout(controlsTimer);
+    controlsTimer = 0;
+  }
+  playbackReady = false;
   activeUrl = url;
-  revealControls();
+  document.body.classList.remove("controls-hidden");
   for (const [key, item] of channelCards) {
     item.card.classList.toggle("active", key === url);
   }
@@ -501,9 +510,9 @@ async function startStream(url, quality = "best") {
   try {
     await invoke("stop_stream");
     await invoke("play_stream", {url, quality});
-    queueVideoBounds();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await updateVideoBounds();
     await invoke("set_video_visible", {visible:true});
-    hideVideoMessage();
     $("playback-label").textContent = meta.name + " · " + quality;
     const startedAt = Date.now();
     playbackTimer = setInterval(async () => {
@@ -521,6 +530,7 @@ async function startStream(url, quality = "best") {
           $("play-pause").innerHTML = icon(svgPaths.pause);
           $("playback-label").textContent = meta.name + " · " + quality;
           hideVideoMessage();
+          revealControls();
         } else if (Date.now() - startedAt > 45000) {
           clearInterval(playbackTimer);
           playbackTimer = 0;
@@ -643,35 +653,41 @@ function buildNasral() {
 }
 
 function revealControls() {
+  if (!activeUrl || !playbackReady) return;
   document.body.classList.remove("controls-hidden");
   if (controlsTimer) clearTimeout(controlsTimer);
-  if (!activeUrl || isFullscreen) return;
+  if (isFullscreen) return;
   controlsTimer = setTimeout(() => {
     document.body.classList.add("controls-hidden");
     controlsTimer = 0;
   }, 3000);
 }
 
+async function updateVideoBounds() {
+  const slot = $("video-slot");
+  const rect = slot.getBoundingClientRect();
+  const scale = window.devicePixelRatio || 1;
+  const bounds = {
+    x: Math.round(rect.left * scale),
+    y: Math.round(rect.top * scale),
+    width: Math.max(0, Math.round(rect.width * scale)),
+    height: Math.max(0, Math.round(rect.height * scale))
+  };
+  await invoke("set_video_bounds", bounds);
+}
+
 function queueVideoBounds() {
   if (videoObserver) return;
   videoObserver = requestAnimationFrame(async () => {
     videoObserver = null;
-    const slot = $("video-slot");
-    const rect = slot.getBoundingClientRect();
-    const scale = window.devicePixelRatio || 1;
-    const bounds = {
-      x: Math.round(rect.left * scale),
-      y: Math.round(rect.top * scale),
-      width: Math.max(0, Math.round(rect.width * scale)),
-      height: Math.max(0, Math.round(rect.height * scale))
-    };
     try {
-      await invoke("set_video_bounds", bounds);
+      await updateVideoBounds();
     } catch {}
   });
 }
 
 async function toggleFullscreen() {
+  if (!playbackReady) return;
   isFullscreen = !isFullscreen;
   document.body.classList.toggle("fullscreen", isFullscreen);
   document.body.classList.remove("controls-hidden");
@@ -685,6 +701,10 @@ async function toggleFullscreen() {
   queueVideoBounds();
 }
 
+$("titlebar").addEventListener("pointerdown", event => {
+  if (event.button !== 0 || event.target.closest(".window-actions,button")) return;
+  currentWindow.startDragging().catch(() => {});
+});
 $("minimize").addEventListener("click", () => invoke("window_minimize"));
 $("maximize").addEventListener("click", () => invoke("window_toggle_maximize"));
 $("close").addEventListener("click", () => invoke("window_close"));
@@ -770,10 +790,13 @@ $("volume").addEventListener("input", async () => {
 });
 $("fullscreen").addEventListener("click", toggleFullscreen);
 listen("video-click", () => {
+  if (!playbackReady) return;
   revealControls();
   togglePause();
 });
-listen("video-double-click", toggleFullscreen);
+listen("video-double-click", () => {
+  if (playbackReady) toggleFullscreen();
+});
 $("main-area").addEventListener("pointermove", revealControls);
 $("main-area").addEventListener("pointerenter", revealControls);
 listen("tauri://resize", queueVideoBounds);

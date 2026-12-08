@@ -935,3 +935,13 @@ body.fullscreen #main-area:hover #control-bar {
     gap: 2px;
   }
 }
+
+#control-bar.hidden {
+  display: none;
+}
+.brand {
+  cursor: move;
+}
+.window-actions {
+  cursor: default;
+}

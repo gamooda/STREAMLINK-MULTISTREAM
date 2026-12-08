@@ -4,18 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
+<style>html,body{background:#0e0e10;color:#efeff1}</style>
 <title>Streamlink Multistream</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div id="app">
   <header id="titlebar">
-    <div class="brand" data-tauri-drag-region>
-      <div class="brand-icon" data-tauri-drag-region>
+    <div class="brand">
+      <div class="brand-icon">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2h16v12l-4 4h-4l-3 3v-3H4z" fill="#9147ff"/><path d="M9 7h2v6H9zm5 0h2v6h-2z" fill="#fff"/></svg>
       </div>
-      <span data-tauri-drag-region>STREAMLINK MULTISTREAM</span>
-      <span class="title-spacer" data-tauri-drag-region></span>
+      <span>STREAMLINK MULTISTREAM</span>
+      <span class="title-spacer"></span>
     </div>
     <div class="window-actions">
       <button id="minimize" class="window-button" aria-label="Свернуть"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -70,7 +71,7 @@
         </div>
         <div id="info-live" class="live-pill"><span></span>LIVE</div>
       </section>
-      <footer id="control-bar">
+      <footer id="control-bar" class="hidden">
         <div class="controls-left">
           <button id="play-pause" class="control-button" aria-label="Пауза" disabled>
             <svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>

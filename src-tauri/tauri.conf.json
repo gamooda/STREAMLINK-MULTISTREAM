@@ -12,6 +12,8 @@
       {
         "label": "main",
         "title": "Streamlink Multistream",
+        "backgroundColor": "#0E0E10",
+        "theme": "Dark",
         "width": 1280,
         "height": 760,
         "minWidth": 900,

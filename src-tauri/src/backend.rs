@@ -257,6 +257,7 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
         let endpoint = format!("https://kick.com/api/v{version}/channels/{}", meta.name);
         let response = client
             .get(endpoint)
+            .header(USER_AGENT, USER_AGENT_VALUE)
             .header(ACCEPT, "application/json")
             .header(ORIGIN, "https://kick.com")
             .header(REFERER, format!("https://kick.com/{}", meta.name))
@@ -273,61 +274,43 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
             continue;
         };
 
-        let empty = Value::Null;
-        let channel = root.get("channel").or_else(|| root.pointer("/data/channel")).unwrap_or(&root);
-        let user = root.get("user")
-            .or_else(|| channel.get("user"))
-            .or_else(|| channel.get("broadcaster_user"))
-            .or_else(|| root.get("broadcaster_user"))
-            .or_else(|| root.pointer("/data/user"))
-            .unwrap_or(&empty);
-
-        if let Some(avatar) = value_string(user, &[
-            "profile_pic",
-            "profilepic",
-            "profile_pic_url",
-            "profile_picture",
-            "profilePicture",
-            "avatar",
-            "avatar_url",
-        ]) {
-            meta.avatar_url = avatar;
-        }
         if meta.avatar_url.is_empty() {
-            if let Some(avatar) = value_string(channel, &[
-                "profile_pic",
-                "profilepic",
-                "profile_pic_url",
-                "profile_picture",
-                "profilePicture",
-                "avatar",
-                "avatar_url",
-            ]) {
+            if let Some(avatar) = find_kick_avatar(&root) {
                 meta.avatar_url = avatar;
             }
         }
 
-        let livestream = channel.get("livestream")
+        let empty = Value::Null;
+        let channel = root.get("channel").or_else(|| root.pointer("/data/channel")).unwrap_or(&root);
+        let livestream_value = channel.get("livestream")
             .or_else(|| root.get("livestream"))
-            .or_else(|| root.pointer("/data/livestream"))
-            .unwrap_or(&empty);
+            .or_else(|| root.pointer("/data/livestream"));
+        let livestream = livestream_value.unwrap_or(&empty);
         let live_flag = channel.get("is_live").and_then(Value::as_bool)
-            .or_else(|| root.get("is_live").and_then(Value::as_bool));
-        meta.status_known = true;
-        meta.is_live = live_flag.unwrap_or_else(|| livestream.is_object() && !livestream.is_null());
-        meta.title = value_string(livestream, &["session_title", "title"]).unwrap_or_default();
-        meta.category = livestream.pointer("/categories/0/name")
-            .and_then(Value::as_str)
-            .or_else(|| livestream.pointer("/category/name").and_then(Value::as_str))
-            .or_else(|| livestream.pointer("/category").and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_string();
-        break;
+            .or_else(|| root.get("is_live").and_then(Value::as_bool))
+            .or_else(|| root.pointer("/data/is_live").and_then(Value::as_bool));
+
+        if live_flag.is_some() || livestream_value.is_some() {
+            meta.status_known = true;
+            meta.is_live = live_flag.unwrap_or_else(|| livestream.is_object() && !livestream.is_null());
+            meta.title = value_string(livestream, &["session_title", "title"]).unwrap_or_default();
+            meta.category = livestream.pointer("/categories/0/name")
+                .and_then(Value::as_str)
+                .or_else(|| livestream.pointer("/category/name").and_then(Value::as_str))
+                .or_else(|| livestream.pointer("/category").and_then(Value::as_str))
+                .unwrap_or_default()
+                .to_string();
+        }
+
+        if meta.status_known {
+            break;
+        }
     }
 
     if meta.avatar_url.is_empty() {
         let page = client
             .get(format!("https://kick.com/{}", meta.name))
+            .header(USER_AGENT, USER_AGENT_VALUE)
             .header(ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
             .send()
@@ -368,18 +351,30 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
         return;
     }
 
-    let mut downloaded = fetch_image(client, &candidate, meta.platform == "Kick").await;
-    if downloaded.is_none() && meta.platform == "Kick" {
-        if let Ok(proxy) = Url::parse_with_params(
-            "https://images.weserv.nl/",
-            &[("url", candidate.as_str()), ("output", "png")],
-        ) {
-            downloaded = fetch_image(client, proxy.as_str(), false).await;
+    let mut candidates = vec![(candidate.clone(), meta.platform == "Kick")];
+    if meta.platform == "Kick" {
+        let fallback = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
+        for source in [candidate.clone(), fallback.clone()] {
+            for proxy in ["https://images.weserv.nl/", "https://wsrv.nl/"] {
+                if let Ok(proxy_url) = Url::parse_with_params(
+                    proxy,
+                    &[("url", source.as_str()), ("output", "png")],
+                ) {
+                    candidates.push((proxy_url.to_string(), false));
+                }
+            }
+        }
+        if !candidate.contains("unavatar.io") {
+            candidates.push((fallback, true));
         }
     }
-    if downloaded.is_none() && meta.platform == "Kick" && !candidate.contains("unavatar.io") {
-        candidate = format!("https://unavatar.io/kick/{}", meta.name.to_lowercase());
-        downloaded = fetch_image(client, &candidate, true).await;
+
+    let mut downloaded = None;
+    for (url, kick_headers) in candidates {
+        if let Some(bytes) = fetch_image(client, &url, kick_headers).await {
+            downloaded = Some(bytes);
+            break;
+        }
     }
 
     let Some(bytes) = downloaded else {
@@ -408,26 +403,6 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
     let mime = image_mime(&bytes);
     meta.avatar_data = Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
     meta.avatar_url = candidate;
-}
-
-async fn fetch_image(client: &Client, url: &str, kick: bool) -> Option<Vec<u8>> {
-    let mut request = client
-        .get(url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
-        .header(ACCEPT, "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
-    if kick {
-        request = request.header(REFERER, "https://kick.com/").header(ORIGIN, "https://kick.com");
-    }
-    let response = request.send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let bytes = response.bytes().await.ok()?.to_vec();
-    if is_image(&bytes) {
-        Some(bytes)
-    } else {
-        None
-    }
 }
 
 fn load_avatar_cache(app_dir: &Path, channel_url: &str) -> Option<(Option<String>, String)> {
@@ -486,6 +461,50 @@ fn image_mime(bytes: &[u8]) -> &'static str {
     }
 }
 
+fn find_kick_avatar(value: &Value) -> Option<String> {
+    let keys = [
+        "profile_pic",
+        "profilepic",
+        "profile_pic_url",
+        "profile_picture",
+        "profilePicture",
+        "avatar",
+        "avatar_url",
+        "profile_image",
+        "profileImage",
+    ];
+
+    if let Some(object) = value.as_object() {
+        for key in keys {
+            if let Some(candidate) = object.get(key) {
+                if let Some(url) = candidate.as_str() {
+                    let url = url.trim();
+                    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
+                        return Some(url.to_string());
+                    }
+                }
+                if let Some(url) = value_string(candidate, &["url", "src", "original", "large", "medium", "small"]) {
+                    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
+                        return Some(url);
+                    }
+                }
+            }
+        }
+        for child in object.values() {
+            if let Some(url) = find_kick_avatar(child) {
+                return Some(url);
+            }
+        }
+    } else if let Some(array) = value.as_array() {
+        for child in array {
+            if let Some(url) = find_kick_avatar(child) {
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
 fn value_string(value: &Value, keys: &[&str]) -> Option<String> {
     for key in keys {
         if let Some(text) = value.get(*key).and_then(Value::as_str) {
@@ -519,14 +538,13 @@ pub async fn resolve_stream(app_dir: &Path, url: &str, quality: &str) -> Result<
         "160p30" => "160p30,160p,worst",
         _ => quality,
     };
-    let output = run_streamlink(&executable, &["--stream-url", url, selected_quality], Duration::from_secs(30)).await?;
+    write_log(app_dir, &format!("Streamlink: resolving {url} at {selected_quality} using {}", executable.display()));
+    let output = run_streamlink(&executable, &["--stream-url", url, selected_quality], Duration::from_secs(45)).await?;
     if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let message = stderr.lines().next().or_else(|| stdout.lines().next()).unwrap_or_default().trim().to_string();
+        write_log(app_dir, &format!("Streamlink failed with exit code {}: {}", output.status.code().unwrap_or(-1), message));
         return Err(if message.is_empty() {
             format!("Streamlink завершился с кодом {}", output.status.code().unwrap_or(-1))
         } else {
@@ -540,16 +558,27 @@ pub async fn resolve_stream(app_dir: &Path, url: &str, quality: &str) -> Result<
         .trim()
         .to_string();
     if resolved.is_empty() {
+        write_log(app_dir, "Streamlink returned an empty stream URL");
         return Err("Streamlink вернул пустой URL потока".to_string());
     }
+    write_log(app_dir, "Streamlink: stream URL resolved successfully");
     Ok(resolved)
 }
 
 async fn run_streamlink(executable: &Path, arguments: &[&str], limit: Duration) -> Result<ProcessOutput, String> {
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .args(arguments)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.as_std_mut().creation_flags(0x08000000);
+    }
+
+    let mut child = command
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| format!("Не удалось запустить Streamlink: {error}"))?;
@@ -583,9 +612,11 @@ async fn run_streamlink(executable: &Path, arguments: &[&str], limit: Duration) 
 
 fn find_streamlink(app_dir: &Path) -> Option<PathBuf> {
     let direct = [
-        app_dir.join("tools").join("streamlink").join("streamlink.exe"),
         app_dir.join("tools").join("streamlink").join("streamlinkw.exe"),
+        app_dir.join("tools").join("streamlink").join("streamlink.exe"),
+        app_dir.join("tools").join("streamlink").join("bin").join("streamlinkw.exe"),
         app_dir.join("tools").join("streamlink").join("bin").join("streamlink.exe"),
+        app_dir.join("streamlinkw.exe"),
         app_dir.join("streamlink.exe"),
     ];
     for path in direct {
@@ -595,25 +626,32 @@ fn find_streamlink(app_dir: &Path) -> Option<PathBuf> {
     }
 
     let root = app_dir.join("tools").join("streamlink");
+    let mut console_fallback = None;
     if root.is_dir() {
         let mut pending = vec![root];
         while let Some(directory) = pending.pop() {
             let entries = fs::read_dir(directory).ok()?;
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() && path.file_name().and_then(|name| name.to_str()).map(|name| name.eq_ignore_ascii_case("streamlink.exe")).unwrap_or(false) {
-                    return Some(path);
-                }
-                if path.is_dir() {
+                if path.is_file() {
+                    match path.file_name().and_then(|name| name.to_str()).map(str::to_ascii_lowercase).as_deref() {
+                        Some("streamlinkw.exe") => return Some(path),
+                        Some("streamlink.exe") if console_fallback.is_none() => console_fallback = Some(path),
+                        _ => {}
+                    }
+                } else if path.is_dir() {
                     pending.push(path);
                 }
             }
         }
     }
+    if console_fallback.is_some() {
+        return console_fallback;
+    }
 
     std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
-            .map(|directory| directory.join("streamlink.exe"))
+            .flat_map(|directory| [directory.join("streamlinkw.exe"), directory.join("streamlink.exe")])
             .find(|candidate| candidate.is_file())
     })
 }
