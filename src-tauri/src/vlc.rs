@@ -44,6 +44,7 @@ struct Functions {
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackState {
     pub ready: bool,
+    pub playing: bool,
     pub has_time: bool,
     pub has_video: bool,
     pub paused: bool,
@@ -250,6 +251,7 @@ impl VlcPlayer {
         let Some(functions) = self.functions else {
             return PlaybackState {
                 ready: false,
+                playing: false,
                 has_time: false,
                 has_video: false,
                 paused: false,
@@ -259,6 +261,7 @@ impl VlcPlayer {
         if self.player.is_null() {
             return PlaybackState {
                 ready: false,
+                playing: false,
                 has_time: false,
                 has_video: false,
                 paused: false,
@@ -281,6 +284,7 @@ impl VlcPlayer {
         };
         PlaybackState {
             ready: true,
+            playing: native_state == 3,
             has_time,
             has_video: if audio_only { false } else { has_video },
             paused: self.paused,
