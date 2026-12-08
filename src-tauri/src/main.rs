@@ -651,27 +651,30 @@ fn main() {
         ]);
 
     startup_log("Tauri event loop starting");
-    if let Err(error) = builder.run(|app: &AppHandle, event: RunEvent| {
-        if matches!(event, RunEvent::Exit) {
-            startup_log("Application exit: terminating Streamlink process tree");
-            let state = app.state::<AppState>();
-            if let Ok(mut streamlink) = state.streamlink.lock() {
-                if let Some(mut child) = streamlink.take() {
-                    terminate_streamlink_child(&mut child);
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => app.run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                startup_log("Application exit: terminating Streamlink process tree");
+                let state = app.state::<AppState>();
+                if let Ok(mut streamlink) = state.streamlink.lock() {
+                    if let Some(mut child) = streamlink.take() {
+                        terminate_streamlink_child(&mut child);
+                    }
+                }
+                if let Ok(mut player) = state.player.lock() {
+                    player.shutdown();
+                }
+                if let Ok(video) = state.video.lock() {
+                    if let Some(video) = video.as_ref() {
+                        video.set_visible(false);
+                    }
                 }
             }
-            if let Ok(mut player) = state.player.lock() {
-                player.shutdown();
-            }
-            if let Ok(video) = state.video.lock() {
-                if let Some(video) = video.as_ref() {
-                    video.set_visible(false);
-                }
-            }
+        }),
+        Err(error) => {
+            startup_log(&format!("Application startup failed: {error}"));
+            eprintln!("Application startup failed: {error}");
+            std::process::exit(1);
         }
-    }) {
-        startup_log(&format!("Application startup failed: {error}"));
-        eprintln!("Application startup failed: {error}");
-        std::process::exit(1);
     }
 }
