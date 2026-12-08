@@ -517,12 +517,18 @@ fn find_kick_avatar(value: &Value) -> Option<String> {
         "profile_pic",
         "profilepic",
         "profile_pic_url",
+        "profilepic_url",
         "profile_picture",
         "profilePicture",
+        "profile_picture_url",
+        "profilePictureUrl",
         "avatar",
         "avatar_url",
+        "avatarUrl",
         "profile_image",
         "profileImage",
+        "profile_image_url",
+        "profileImageUrl",
     ];
 
     if let Some(object) = value.as_object() {
