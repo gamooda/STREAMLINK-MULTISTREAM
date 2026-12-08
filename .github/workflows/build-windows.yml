@@ -192,6 +192,9 @@ jobs:
 
           $streamlinkExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlink.exe' -Recurse | Select-Object -First 1
           if (-not $streamlinkExe) { throw 'Packaged Streamlink runtime missing streamlink.exe' }
+          $streamlinkwExe = Get-ChildItem -Path (Join-Path $stage 'tools/streamlink') -Filter 'streamlinkw.exe' -Recurse | Select-Object -First 1
+          if (-not $streamlinkwExe) { throw 'Packaged Streamlink GUI executable streamlinkw.exe is missing' }
+          Write-Host "Streamlink windowless executable: $($streamlinkwExe.FullName)"
           $streamlinkVersion = & $streamlinkExe.FullName --version 2>&1
           if ($LASTEXITCODE -ne 0) { throw "Streamlink failed to start after pruning: $streamlinkVersion" }
           Write-Host "Streamlink runtime check: $streamlinkVersion"
