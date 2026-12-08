@@ -2,7 +2,7 @@
 * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent !important; }
 body { background: transparent !important; }
-.overlay-root { position: relative; display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+.overlay-root { position: relative; display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: 100%; overflow: hidden; background: rgba(0,0,0,.004); pointer-events: auto; }
 .overlay-top { display: flex; align-items: flex-start; gap: 16px; min-width: 0; padding: 22px 24px 30px; background: linear-gradient(180deg, rgba(0,0,0,.78) 0%, rgba(0,0,0,.42) 68%, transparent 100%); pointer-events: none; opacity: 0; transform: translateY(-8px); transition: opacity .16s ease, transform .16s ease; }
 .overlay-controls { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 34px 20px 18px; background: linear-gradient(0deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.5) 58%, transparent 100%); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .16s ease, transform .16s ease; }
 .overlay-root.hover-active .overlay-top,
