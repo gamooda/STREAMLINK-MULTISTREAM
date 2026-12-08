@@ -651,7 +651,7 @@ fn main() {
         ]);
 
     startup_log("Tauri event loop starting");
-    if let Err(error) = builder.run(|app, event| {
+    if let Err(error) = builder.run(|app: &AppHandle, event: RunEvent| {
         if matches!(event, RunEvent::Exit) {
             startup_log("Application exit: terminating Streamlink process tree");
             let state = app.state::<AppState>();
