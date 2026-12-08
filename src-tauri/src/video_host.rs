@@ -110,10 +110,6 @@ impl VideoHost {
         self.video
     }
 
-    pub fn has_overlay(&self) -> bool {
-        !self.overlay.is_null()
-    }
-
     pub fn overlay_error(&self) -> Option<u32> {
         self.overlay_error
     }
