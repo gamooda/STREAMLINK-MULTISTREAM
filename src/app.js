@@ -523,7 +523,7 @@ async function startStream(url, quality = "best") {
           playbackTimer = 0;
           await clearPlayback();
           setVideoMessage("Ошибка воспроизведения", state.error);
-        } else if (state.hasTime && (quality === "audio_only" || state.hasVideo)) {
+        } else if (state.playing && (quality === "audio_only" || state.hasVideo || state.hasTime)) {
           clearInterval(playbackTimer);
           playbackTimer = 0;
           setControlsEnabled(true);
