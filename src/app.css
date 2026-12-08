@@ -574,6 +574,24 @@ button:focus, input:focus, select:focus {
   display: block;
   transform: none;
 }
+.video-state-icon .state-loading {
+  display: none;
+  fill: none;
+  stroke: var(--purple);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.video-state.loading .state-play {
+  display: none;
+}
+.video-state.loading .state-loading {
+  display: block;
+  animation: state-refresh .85s linear infinite;
+}
+@keyframes state-refresh {
+  to { transform: rotate(360deg); }
+}
 #video-state-title {
   font-size: 14px;
   font-weight: 650;

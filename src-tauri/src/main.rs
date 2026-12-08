@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::ptr::null_mut;
 use std::time::Duration;
+use tokio::process::Child;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State};
 use tauri::webview::WebviewWindow;
 use video_host::VideoHost;
@@ -35,6 +36,7 @@ struct AppState {
     channels: Mutex<Vec<ChannelEntry>>,
     metadata: Mutex<HashMap<String, ChannelMeta>>,
     player: Mutex<VlcPlayer>,
+    streamlink: Mutex<Option<Child>>,
     video: Mutex<Option<VideoHost>>,
     session: AtomicU64,
     current_url: Mutex<Option<String>>,
@@ -160,6 +162,9 @@ fn delete_channel(url: String, state: State<'_, AppState>) -> Result<(), String>
     if current.as_deref() == Some(&url) {
         state.session.fetch_add(1, Ordering::AcqRel);
         lock(&state.player)?.stop();
+        if let Some(mut child) = lock(&state.streamlink)?.take() {
+            let _ = child.start_kill();
+        }
         if let Some(video) = lock(&state.video)?.as_ref() {
             video.set_visible(false);
         }
@@ -237,14 +242,18 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
 
     let session = state.session.fetch_add(1, Ordering::AcqRel) + 1;
     let app_dir = state.app_dir.clone();
-    let stream_url = match backend::resolve_stream(&app_dir, &url, &selected_quality).await {
-        Ok(stream_url) => stream_url,
+    if let Some(mut previous) = lock(&state.streamlink)?.take() {
+        let _ = previous.start_kill();
+    }
+    let (mut streamlink_child, stream_url) = match backend::start_streamlink_proxy(&app_dir, &url, &selected_quality).await {
+        Ok(result) => result,
         Err(error) => {
-            backend::write_log(&app_dir, &format!("Playback: Streamlink resolution failed: {error}"));
+            backend::write_log(&app_dir, &format!("Playback: Streamlink local relay failed: {error}"));
             return Err(error);
         }
     };
     if state.session.load(Ordering::Acquire) != session {
+        let _ = streamlink_child.start_kill();
         return Err("Запуск потока отменён".to_string());
     }
 
@@ -284,7 +293,11 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
     }
     if state.session.load(Ordering::Acquire) != session {
         lock(&state.player)?.stop();
+        let _ = streamlink_child.start_kill();
         return Err("Запуск потока отменён".to_string());
+    }
+    if let Some(mut previous) = lock(&state.streamlink)?.replace(streamlink_child) {
+        let _ = previous.start_kill();
     }
     *lock(&state.current_url)? = Some(url);
     state.audio_only.store(selected_quality == "audio_only", Ordering::Release);
@@ -295,6 +308,9 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
 fn stop_stream(state: State<'_, AppState>) -> Result<(), String> {
     state.session.fetch_add(1, Ordering::AcqRel);
     lock(&state.player)?.stop();
+    if let Some(mut child) = lock(&state.streamlink)?.take() {
+        let _ = child.start_kill();
+    }
     if let Some(video) = lock(&state.video)?.as_ref() {
         video.set_visible(false);
     }
@@ -551,6 +567,7 @@ fn main() {
                 channels: Mutex::new(channels),
                 metadata: Mutex::new(HashMap::new()),
                 player: Mutex::new(player),
+                streamlink: Mutex::new(None),
                 video: Mutex::new(None),
                 session: AtomicU64::new(0),
                 current_url: Mutex::new(None),

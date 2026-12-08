@@ -141,7 +141,7 @@ function setMeta(meta) {
   sortChannelCards();
 }
 
-function createAvatar(data, name, remoteUrl = "") {
+function createAvatar(data, name, remoteUrl = "", platform = "") {
   const avatar = document.createElement("div");
   avatar.className = "avatar";
   const candidates = [];
@@ -152,7 +152,7 @@ function createAvatar(data, name, remoteUrl = "") {
     candidates.push("https://wsrv.nl/?url=" + encoded + "&output=webp");
     candidates.push("https://images.weserv.nl/?url=" + encoded + "&output=webp");
   }
-  if (remoteUrl && /kick\.com|files\.kick\.com|unavatar\.io\/kick/i.test(remoteUrl)) {
+  if (platform === "Kick" || (remoteUrl && /kick\.com|files\.kick\.com|unavatar\.io\/kick/i.test(remoteUrl))) {
     candidates.push("https://unavatar.io/kick/" + encodeURIComponent(name.toLowerCase()));
   }
   const unique = [...new Set(candidates)];
@@ -163,8 +163,8 @@ function createAvatar(data, name, remoteUrl = "") {
   const image = document.createElement("img");
   image.alt = "";
   image.draggable = false;
-  image.referrerPolicy = "no-referrer";
-  image.dataset.source = data || remoteUrl || "";
+  image.referrerPolicy = "strict-origin-when-cross-origin";
+  image.dataset.source = data || remoteUrl || (platform === "Kick" ? "kick:" + name.toLowerCase() : "");
   let index = 0;
   const tryNext = () => {
     if (index >= unique.length) {
@@ -242,13 +242,14 @@ function updateNasralCard(name) {
   const live = metas.some(meta => meta.statusKnown && meta.isLive && meta.supported);
   item.card.classList.toggle("live", live);
 
-  const sourceMeta = metas.find(meta => meta.avatarData || meta.avatarUrl) || null;
+  const sourceMeta = metas.find(meta => meta.avatarData || meta.avatarUrl) || metas.find(meta => meta.platform === "Kick") || null;
   const sourceAvatar = sourceMeta?.avatarData || null;
   const sourceAvatarUrl = sourceMeta?.avatarUrl || "";
-  const sourceKey = sourceAvatar || sourceAvatarUrl;
+  const sourcePlatform = sourceMeta?.platform || "";
+  const sourceKey = sourceAvatar || sourceAvatarUrl || (sourcePlatform === "Kick" ? "kick:" + name.toLowerCase() : "");
   const currentImage = item.avatar.querySelector("img");
   if (sourceKey && (!currentImage || currentImage.dataset.source !== sourceKey)) {
-    const replacement = createAvatar(sourceAvatar, name, sourceAvatarUrl);
+    const replacement = createAvatar(sourceAvatar, name, sourceAvatarUrl, sourcePlatform);
     item.avatar.replaceWith(replacement);
     item.avatar = replacement;
   } else if (!sourceKey && currentImage) {
@@ -353,7 +354,7 @@ function createChannelCard(entry) {
 
   const avatarWrap = document.createElement("div");
   avatarWrap.className = "avatar-wrap";
-  const avatar = createAvatar(null, entry.name);
+  const avatar = createAvatar(null, entry.name, "", platformName(entry.url));
   const spinner = document.createElement("span");
   spinner.className = "spinner";
   avatarWrap.append(avatar, spinner);
@@ -428,10 +429,11 @@ function updateChannelCard(url) {
     : (!meta.isLive ? "Оффлайн" : (meta.category || "В эфире"));
 
   const avatarSource = meta.avatarData || meta.avatarUrl || "";
-  if (avatarSource) {
+  const avatarKey = avatarSource || (meta.platform === "Kick" ? "kick:" + item.entry.name.toLowerCase() : "");
+  if (avatarKey) {
     const image = item.avatar.querySelector("img");
-    if (!image || image.dataset.source !== avatarSource) {
-      const replacement = createAvatar(meta.avatarData, item.entry.name, meta.avatarUrl);
+    if (!image || image.dataset.source !== avatarKey) {
+      const replacement = createAvatar(meta.avatarData, item.entry.name, meta.avatarUrl, meta.platform);
       item.avatar.replaceWith(replacement);
       item.avatar = replacement;
     }
@@ -474,10 +476,12 @@ function updatePlayerOverlayInfo() {
 function setVideoMessage(title, detail = "") {
   $("video-state-title").textContent = title;
   $("video-state-detail").textContent = detail;
+  $("video-state").classList.toggle("loading", title.toLowerCase().includes("подключение"));
   $("video-state").style.display = "flex";
 }
 
 function hideVideoMessage() {
+  $("video-state").classList.remove("loading");
   $("video-state").style.display = "none";
 }
 
@@ -653,33 +657,34 @@ function buildNasral() {
 async function updateVideoBounds() {
   const slot = $("video-slot");
   const rect = slot.getBoundingClientRect();
-  const scale = window.devicePixelRatio || 1;
-  const bounds = {
-    x: Math.round(rect.left * scale),
-    y: Math.round(rect.top * scale),
-    width: Math.max(0, Math.round(rect.width * scale)),
-    height: Math.max(0, Math.round(rect.height * scale))
-  };
-  await invoke("set_video_bounds", bounds);
   try {
-    const [position, windowScale] = await Promise.all([currentWindow.outerPosition(), currentWindow.scaleFactor()]);
+    const [position, scale] = await Promise.all([currentWindow.innerPosition(), currentWindow.scaleFactor()]);
+    const bounds = {
+      x: Math.round(rect.left * scale),
+      y: Math.round(rect.top * scale),
+      width: Math.max(0, Math.round(rect.width * scale)),
+      height: Math.max(0, Math.round(rect.height * scale))
+    };
+    await invoke("set_video_bounds", bounds);
     await invoke("set_player_overlay_bounds", {
-      x: Math.round(position.x + rect.left * windowScale),
-      y: Math.round(position.y + rect.top * windowScale),
+      x: position.x + bounds.x,
+      y: position.y + bounds.y,
       width: bounds.width,
       height: bounds.height,
-      visible: playbackReady && !!activeUrl && !document.hidden
+      visible: playbackReady && !!activeUrl && !document.hidden && bounds.width > 1 && bounds.height > 1
     });
   } catch {}
 }
 
 function queueVideoBounds() {
   if (videoObserver) return;
-  videoObserver = requestAnimationFrame(async () => {
-    videoObserver = null;
-    try {
-      await updateVideoBounds();
-    } catch {}
+  videoObserver = requestAnimationFrame(() => {
+    videoObserver = requestAnimationFrame(async () => {
+      videoObserver = null;
+      try {
+        await updateVideoBounds();
+      } catch {}
+    });
   });
 }
 
@@ -696,7 +701,8 @@ async function toggleFullscreen() {
     window.__TAURI__.event.emit("player-overlay-fullscreen-state", {fullscreen:isFullscreen}).catch(() => {});
     showMessage(String(error));
   }
-  queueVideoBounds();
+  await new Promise(resolve => setTimeout(resolve, 140));
+  await updateVideoBounds();
 }
 
 $("titlebar").addEventListener("pointerdown", event => {
@@ -802,9 +808,10 @@ async function refreshSingleChannel(url) {
 }
 
 setInterval(() => {
+  if (document.hidden || activeUrl) return;
   if (!channelsRefreshing) refreshChannels();
   if (nasralExpanded && !nasralRefreshing) refreshNasralStatuses();
-}, 30000);
+}, 60000);
 
 new ResizeObserver(queueVideoBounds).observe($("video-slot"));
 loadInitialState();

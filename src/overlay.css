@@ -3,8 +3,8 @@
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent !important; }
 body { background: transparent !important; }
 .overlay-root { position: relative; display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: 100%; overflow: hidden; background: rgba(0,0,0,.004); pointer-events: auto; }
-.overlay-top { display: flex; align-items: flex-start; gap: 16px; min-width: 0; padding: 22px 24px 30px; background: linear-gradient(180deg, rgba(0,0,0,.78) 0%, rgba(0,0,0,.42) 68%, transparent 100%); pointer-events: none; opacity: 0; transform: translateY(-8px); transition: opacity .16s ease, transform .16s ease; }
-.overlay-controls { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 34px 20px 18px; background: linear-gradient(0deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.5) 58%, transparent 100%); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .16s ease, transform .16s ease; }
+.overlay-top { display: flex; align-items: flex-start; gap: 16px; width: 100%; min-width: 0; max-width: 100%; padding: 22px 24px 30px; background: linear-gradient(180deg, rgba(0,0,0,.78) 0%, rgba(0,0,0,.42) 68%, transparent 100%); pointer-events: none; opacity: 0; transform: translateY(-8px); transition: opacity .16s ease, transform .16s ease; }
+.overlay-controls { display: flex; align-items: center; justify-content: space-between; gap: 18px; width: 100%; min-width: 0; padding: 34px 20px 18px; background: linear-gradient(0deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.5) 58%, transparent 100%); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .16s ease, transform .16s ease; }
 .overlay-root.hover-active .overlay-top,
 .overlay-root.hover-active .overlay-controls { opacity: 1; transform: translateY(0); }
 .overlay-root.hover-active .overlay-controls { pointer-events: auto; }
@@ -14,19 +14,12 @@ body { background: transparent !important; }
 #overlay-category { overflow: hidden; color: #c6a5ff; text-overflow: ellipsis; }
 .overlay-live { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; margin-top: 2px; padding: 6px 9px; color: #fff; background: rgba(221,38,38,.88); border-radius: 4px; font-size: 10px; font-weight: 800; letter-spacing: .8px; text-shadow: none; }
 .overlay-live span { width: 7px; height: 7px; border-radius: 50%; background: #fff; }
-.overlay-controls { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 34px 20px 18px; background: linear-gradient(0deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.5) 58%, transparent 100%); }
 .overlay-control-group { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .overlay-button { display: grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; padding: 0; color: #fff; background: rgba(25,25,29,.76); border: 1px solid rgba(255,255,255,.16); border-radius: 7px; cursor: pointer; backdrop-filter: blur(8px); }
 .overlay-button:hover { background: rgba(60,50,78,.9); border-color: rgba(185,140,255,.75); }
-.player-icon { display: block; width: 24px; height: 24px; background-image: url("assets/player-icons.png"); background-repeat: no-repeat; background-size: 96px 48px; }
-.icon-play { background-position: 0 0; }
-.icon-pause { background-position: -24px 0; }
-.icon-mute { background-position: -48px 0; }
-.icon-fullscreen { background-position: -72px 0; }
-.icon-volume-low { background-position: 0 -24px; }
-.icon-volume-medium { background-position: -24px -24px; }
-.icon-volume-high { background-position: -48px -24px; }
-.icon-exit-fullscreen { background-position: -72px -24px; }
+.player-icon { display: grid; place-items: center; width: 24px; height: 24px; color: currentColor; }
+.player-icon svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.player-icon svg .icon-fill { fill: currentColor; stroke: none; }
 #overlay-volume { width: 118px; height: 4px; accent-color: #a970ff; cursor: pointer; }
 #overlay-volume-value { width: 36px; color: rgba(255,255,255,.8); font-size: 11px; }
 #overlay-quality { height: 34px; min-width: 96px; padding: 0 8px; color: #f1f1f4; background: rgba(25,25,29,.86); border: 1px solid rgba(255,255,255,.2); border-radius: 6px; font: inherit; font-size: 11px; cursor: pointer; }

@@ -10,8 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 use url::Url;
 
@@ -349,15 +350,44 @@ async fn refresh_kick(client: &Client, meta: &mut ChannelMeta) {
 
         if let Ok(response) = page {
             if let Ok(html) = response.text().await {
-                if let Ok(pattern) = Regex::new(r#"(?is)<meta[^>]+(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image)["'][^>]+content\s*=\s*["']([^"']+)["'][^>]*>"#) {
-                    if let Some(found) = pattern.captures(&html).and_then(|capture| capture.get(1)) {
-                        meta.avatar_url = found.as_str().replace("&amp;", "&");
+                let normalized = html
+                    .replace("\\/", "/")
+                    .replace("\\u002F", "/")
+                    .replace("\\u003A", ":")
+                    .replace("&amp;", "&")
+                    .replace("&quot;", "\"");
+                if let Ok(pattern) = Regex::new(r#"(?i)(?:https?:)?//(?:files|images)\.kick\.com/(?:images/)?user/[^\s"'<>\\]+"#) {
+                    if let Some(found) = pattern.find(&normalized) {
+                        if let Some(url) = normalize_kick_url(found.as_str()) {
+                            meta.avatar_url = url;
+                        }
                     }
                 }
                 if meta.avatar_url.is_empty() {
-                    if let Ok(pattern) = Regex::new(r#"(?i)(?:https?:)?//files\.kick\.com/images/user/[^\s"'<>\\]+"#) {
-                        if let Some(found) = pattern.find(&html) {
-                            meta.avatar_url = found.as_str().replace("\\/", "/");
+                    if let Ok(field_pattern) = Regex::new(r#"(?i)"(?:profile_pic|profile_picture|profile_pic_url|profile_picture_url|profilepicture|profilepictureurl|avatar_url|avatar)"\s*:\s*"([^"]+)""#) {
+                        if let Some(found) = field_pattern.captures(&normalized).and_then(|capture| capture.get(1)) {
+                            if let Some(url) = normalize_kick_url(found.as_str()) {
+                                meta.avatar_url = url;
+                            }
+                        }
+                    }
+                }
+                if meta.avatar_url.is_empty() {
+                    if let (Ok(tag_pattern), Ok(type_pattern), Ok(content_pattern)) = (
+                        Regex::new(r#"(?is)<meta\b[^>]*>"#),
+                        Regex::new(r#"(?is)(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image)["']"#),
+                        Regex::new(r#"(?is)content\s*=\s*["']([^"']+)["']"#),
+                    ) {
+                        for tag in tag_pattern.find_iter(&normalized) {
+                            let tag = tag.as_str();
+                            if type_pattern.is_match(tag) {
+                                if let Some(found) = content_pattern.captures(tag).and_then(|capture| capture.get(1)) {
+                                    if let Some(url) = normalize_kick_url(found.as_str()) {
+                                        meta.avatar_url = url;
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -494,6 +524,7 @@ fn is_image(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"GIF87a")
         || bytes.starts_with(b"GIF89a")
         || (bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || (bytes.len() > 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis"))
         || bytes.starts_with(b"<svg")
         || bytes.starts_with(b"<?xml")
 }
@@ -507,43 +538,49 @@ fn image_mime(bytes: &[u8]) -> &'static str {
         "image/gif"
     } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         "image/webp"
+    } else if bytes.len() > 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis") {
+        "image/avif"
     } else {
         "image/svg+xml"
     }
 }
 
+fn normalize_kick_url(raw: &str) -> Option<String> {
+    let value = raw
+        .trim()
+        .trim_matches(|character| character == '"' || character == '\'' || character == ' ')
+        .replace("\\/", "/")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"");
+    if value.starts_with("//") {
+        Some(format!("https:{value}"))
+    } else if value.starts_with("http://") || value.starts_with("https://") {
+        Some(value)
+    } else if value.starts_with("files.kick.com/") || value.starts_with("images.kick.com/") {
+        Some(format!("https://{value}"))
+    } else {
+        None
+    }
+}
+
 fn find_kick_avatar(value: &Value) -> Option<String> {
     let keys = [
-        "profile_pic",
-        "profilepic",
-        "profile_pic_url",
-        "profilepic_url",
-        "profile_picture",
-        "profilePicture",
-        "profile_picture_url",
-        "profilePictureUrl",
-        "avatar",
-        "avatar_url",
-        "avatarUrl",
-        "profile_image",
-        "profileImage",
-        "profile_image_url",
-        "profileImageUrl",
+        "profile_pic", "profile_pic_url", "profile_picture", "profile_picture_url",
+        "profilePicture", "profilePictureUrl", "profilepicture", "profilepictureurl",
+        "profilepic", "profilepic_url", "profile_image", "profile_image_url",
+        "profileImage", "profileImageUrl", "profileImageURL", "profile_photo",
+        "profile_photo_url", "profilePhoto", "user_avatar", "userAvatar",
+        "avatar_url", "avatarUrl", "avatar",
     ];
 
     if let Some(object) = value.as_object() {
         for key in keys {
             if let Some(candidate) = object.get(key) {
-                if let Some(url) = candidate.as_str() {
-                    let url = url.trim();
-                    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
-                        return Some(url.to_string());
-                    }
+                if let Some(url) = candidate.as_str().and_then(normalize_kick_url) {
+                    return Some(url);
                 }
-                if let Some(url) = value_string(candidate, &["url", "src", "original", "large", "medium", "small"]) {
-                    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
-                        return Some(url);
-                    }
+                if let Some(url) = value_string(candidate, &["url", "src", "original", "large", "medium", "small"]).and_then(|value| normalize_kick_url(&value)) {
+                    return Some(url);
                 }
             }
         }
@@ -622,6 +659,89 @@ pub async fn resolve_stream(app_dir: &Path, url: &str, quality: &str) -> Result<
     Ok(resolved)
 }
 
+
+pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str) -> Result<(Child, String), String> {
+    if !valid_quality(quality) {
+        return Err("Неизвестное качество потока".to_string());
+    }
+    let executable = find_streamlink_cli(app_dir).ok_or_else(|| "Streamlink CLI не найден".to_string())?;
+    let selected_quality = match quality {
+        "480p30" => "480p30,480p,worst",
+        "360p30" => "360p30,360p,worst",
+        "160p30" => "160p30,160p,worst",
+        _ => quality,
+    };
+    write_log(app_dir, &format!("Streamlink: starting buffered local HTTP relay for {url} at {selected_quality} using {}", executable.display()));
+    let mut command = Command::new(&executable);
+    command.args([
+        "--loglevel", "info",
+        "--player-external-http",
+        "--player-external-http-interface", "127.0.0.1",
+        "--player-external-http-port", "0",
+        "--player-external-http-continuous", "yes",
+        "--stream-segment-threads", "3",
+        "--ringbuffer-size", "32M",
+        url,
+        selected_quality,
+    ]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.as_std_mut().creation_flags(0x08000000);
+    }
+    let mut child = command.kill_on_drop(true).spawn().map_err(|error| format!("Не удалось запустить Streamlink: {error}"))?;
+    let stdout = child.stdout.take().ok_or_else(|| "Не удалось открыть stdout Streamlink".to_string())?;
+    let stderr = child.stderr.take().ok_or_else(|| "Не удалось открыть stderr Streamlink".to_string())?;
+    let (sender, receiver) = oneshot::channel();
+    spawn_proxy_output(stdout, app_dir.to_path_buf(), "stdout", None);
+    spawn_proxy_output(stderr, app_dir.to_path_buf(), "stderr", Some(sender));
+    let local_url = match timeout(Duration::from_secs(30), receiver).await {
+        Ok(Ok(value)) => value,
+        Ok(Err(_)) => {
+            let _ = child.kill().await;
+            return Err("Streamlink завершился до запуска локального видеопотока".to_string());
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            write_log(app_dir, "Streamlink: timed out while waiting for local HTTP server");
+            return Err("Streamlink не запустил локальный видеопоток за 30 секунд".to_string());
+        }
+    };
+    write_log(app_dir, &format!("Streamlink: local HTTP relay ready at {local_url}"));
+    Ok((child, local_url))
+}
+
+fn spawn_proxy_output<R>(output: R, app_dir: PathBuf, channel: &'static str, sender: Option<oneshot::Sender<String>>)
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut sender = sender;
+        let mut lines = BufReader::new(output).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            write_log(&app_dir, &format!("Streamlink {channel}: {line}"));
+            if let Some(url) = extract_external_http_url(&line) {
+                if let Some(sender) = sender.take() {
+                    let _ = sender.send(url);
+                }
+            }
+        }
+    });
+}
+
+fn extract_external_http_url(line: &str) -> Option<String> {
+    let marker = "http://127.0.0.1:";
+    let start = line.find(marker)?;
+    let value = &line[start..];
+    let end = value.find(|character: char| character.is_whitespace() || character == '\u{1b}' || character == '\'' || character == '"').unwrap_or(value.len());
+    let url = value[..end].trim_end_matches([',', ';', ')', ']']);
+    if url.starts_with(marker) && url[marker.len()..].chars().take_while(|character| character.is_ascii_digit()).count() > 0 {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
 async fn run_streamlink(executable: &Path, arguments: &[&str], limit: Duration) -> Result<ProcessOutput, String> {
     let mut command = Command::new(executable);
     command
@@ -665,6 +785,39 @@ async fn run_streamlink(executable: &Path, arguments: &[&str], limit: Duration) 
     let stdout = stdout_task.await.unwrap_or_default();
     let stderr = stderr_task.await.unwrap_or_default();
     Ok(ProcessOutput { status, stdout, stderr })
+}
+
+fn find_streamlink_cli(app_dir: &Path) -> Option<PathBuf> {
+    let direct = [
+        app_dir.join("tools").join("streamlink").join("streamlink.exe"),
+        app_dir.join("tools").join("streamlink").join("bin").join("streamlink.exe"),
+        app_dir.join("streamlink.exe"),
+    ];
+    for path in direct {
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let root = app_dir.join("tools").join("streamlink");
+    if root.is_dir() {
+        let mut pending = vec![root];
+        while let Some(directory) = pending.pop() {
+            if let Ok(entries) = fs::read_dir(directory) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && path.file_name().and_then(|name| name.to_str()).map(|name| name.eq_ignore_ascii_case("streamlink.exe")).unwrap_or(false) {
+                        return Some(path);
+                    }
+                    if path.is_dir() {
+                        pending.push(path);
+                    }
+                }
+            }
+        }
+    }
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path).map(|directory| directory.join("streamlink.exe")).find(|candidate| candidate.is_file())
+    })
 }
 
 fn find_streamlink(app_dir: &Path) -> Option<PathBuf> {

@@ -128,7 +128,7 @@ impl VlcPlayer {
         let arguments = [
             CString::new("--no-video-title-show").unwrap(),
             CString::new("--quiet").unwrap(),
-            CString::new("--network-caching=1000").unwrap(),
+            CString::new("--network-caching=1800").unwrap(),
         ];
         let pointers = arguments.iter().map(|value| value.as_ptr()).collect::<Vec<_>>();
         let instance = unsafe { (functions.new_instance)(pointers.len() as i32, pointers.as_ptr()) };
