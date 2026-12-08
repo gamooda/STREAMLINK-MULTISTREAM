@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Player Controls</title>
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+<div id="overlay-root" class="overlay-root">
+  <header class="overlay-top">
+    <div class="overlay-copy">
+      <div id="overlay-title" class="overlay-title">Подключение к потоку…</div>
+      <div class="overlay-meta"><span id="overlay-name"></span><span id="overlay-separator">•</span><span id="overlay-platform"></span><span id="overlay-category"></span></div>
+    </div>
+    <div id="overlay-live" class="overlay-live"><span></span>LIVE</div>
+  </header>
+  <footer id="overlay-controls" class="overlay-controls">
+    <div class="overlay-control-group">
+      <button id="overlay-play" class="overlay-button" aria-label="Пауза"><span id="overlay-play-icon" class="player-icon icon-pause"></span></button>
+      <button id="overlay-mute" class="overlay-button" aria-label="Выключить звук"><span id="overlay-volume-icon" class="player-icon icon-volume-high"></span></button>
+      <input id="overlay-volume" type="range" min="0" max="100" value="80">
+      <span id="overlay-volume-value">80%</span>
+      <select id="overlay-quality" aria-label="Общее качество">
+        <option value="best">best</option><option value="1080p60">1080p60</option><option value="720p60">720p60</option><option value="480p30">480p30</option><option value="360p30">360p30</option><option value="160p30">160p30</option><option value="audio_only">audio only</option>
+      </select>
+    </div>
+    <button id="overlay-fullscreen" class="overlay-button" aria-label="Полный экран"><span id="overlay-fullscreen-icon" class="player-icon icon-fullscreen"></span></button>
+  </footer>
+</div>
+<script src="overlay.js"></script>
+</body>
+</html>

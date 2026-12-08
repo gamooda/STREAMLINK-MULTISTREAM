@@ -6,7 +6,8 @@ const qualities = ["best", "1080p60", "720p60", "480p30", "360p30", "160p30", "a
 const metadata = new Map();
 const channelCards = new Map();
 const nasralCards = new Map();
-const nasralQuality = new Map();
+let globalQuality = "best";
+let windowFocused = true;
 let channels = [];
 let nasral = [];
 let activeUrl = "";
@@ -93,7 +94,7 @@ function livePlatformPriority(url) {
   return 2;
 }
 
-async function startBestLiveStream(urls, quality = "best") {
+async function startBestLiveStream(urls) {
   const candidates = urls
     .filter(url => {
       const meta = getMeta(url);
@@ -106,7 +107,7 @@ async function startBestLiveStream(urls, quality = "best") {
     return;
   }
 
-  await startStream(candidates[0], quality);
+  await startStream(candidates[0], globalQuality);
 }
 
 function getMeta(url) {
@@ -115,6 +116,7 @@ function getMeta(url) {
     url,
     platform: platformName(url),
     avatarData: null,
+    avatarUrl: "",
     title: "",
     category: "",
     isLive: false,
@@ -136,41 +138,45 @@ function setMeta(meta) {
   metadata.set(meta.url, meta);
   updateChannelCard(meta.url);
   updateNasralCardByUrl(meta.url);
-  updateInfoBar();
+  updatePlayerOverlayInfo();
   sortChannelCards();
 }
 
-function createAvatar(data, name) {
+function createAvatar(data, name, remoteUrl = "") {
   const avatar = document.createElement("div");
   avatar.className = "avatar";
-  if (data) {
-    const image = document.createElement("img");
-    image.src = data;
-    image.alt = "";
-    image.draggable = false;
-    image.addEventListener("error", () => {
+  const candidates = [];
+  if (data) candidates.push(data);
+  if (remoteUrl) candidates.push(remoteUrl);
+  if (remoteUrl) {
+    const encoded = encodeURIComponent(remoteUrl);
+    candidates.push("https://wsrv.nl/?url=" + encoded + "&output=webp");
+    candidates.push("https://images.weserv.nl/?url=" + encoded + "&output=webp");
+  }
+  if (name) candidates.push("https://unavatar.io/kick/" + encodeURIComponent(name.toLowerCase()));
+  const unique = [...new Set(candidates)];
+  if (!unique.length) {
+    avatar.textContent = (name || "?").slice(0,1).toUpperCase();
+    return avatar;
+  }
+  const image = document.createElement("img");
+  image.alt = "";
+  image.draggable = false;
+  image.referrerPolicy = "no-referrer";
+  image.dataset.source = data || remoteUrl || "";
+  let index = 0;
+  const tryNext = () => {
+    if (index >= unique.length) {
       image.remove();
       avatar.textContent = (name || "?").slice(0,1).toUpperCase();
-    }, {once:true});
-    avatar.append(image);
-  } else {
-    avatar.textContent = (name || "?").slice(0,1).toUpperCase();
-  }
+      return;
+    }
+    image.src = unique[index++];
+  };
+  image.addEventListener("error", tryNext);
+  avatar.append(image);
+  tryNext();
   return avatar;
-}
-
-function createQualitySelect(initial = "best") {
-  const select = document.createElement("select");
-  select.className = "quality-select";
-  select.setAttribute("aria-label", "Качество потока");
-  for (const quality of qualities) {
-    const option = document.createElement("option");
-    option.value = quality;
-    option.textContent = quality;
-    select.append(option);
-  }
-  select.value = qualities.includes(initial) ? initial : "best";
-  return select;
 }
 
 function createNasralCard(streamer) {
@@ -192,10 +198,6 @@ function createNasralCard(streamer) {
   const actions = document.createElement("div");
   actions.className = "streamer-actions";
 
-  const quality = createQualitySelect(nasralQuality.get(streamer.name) || "best");
-  quality.disabled = true;
-  quality.addEventListener("change", () => nasralQuality.set(streamer.name, quality.value));
-
   const platforms = document.createElement("div");
   platforms.className = "platform-buttons";
   const buttons = new Map();
@@ -212,21 +214,21 @@ function createNasralCard(streamer) {
       event.stopPropagation();
       const meta = getMeta(url);
       if (meta.statusKnown && meta.isLive && meta.supported) {
-        startStream(url, quality.value);
+        startStream(url, globalQuality);
       }
     });
     buttons.set(url, button);
     platforms.append(button);
   }
 
-  actions.append(quality, platforms);
+  actions.append(platforms);
   card.append(avatarWrap, name, actions);
   card.addEventListener("click", event => {
     if (event.target.closest("button,select")) return;
-    startBestLiveStream(streamer.urls, quality.value);
+    startBestLiveStream(streamer.urls);
   });
 
-  nasralCards.set(streamer.name, {card, avatar, name, spinner, quality, buttons, streamer});
+  nasralCards.set(streamer.name, {card, avatar, name, spinner, buttons, streamer});
   updateNasralCard(streamer.name);
   return card;
 }
@@ -238,20 +240,21 @@ function updateNasralCard(name) {
   const metas = urls.map(getMeta);
   const live = metas.some(meta => meta.statusKnown && meta.isLive && meta.supported);
   item.card.classList.toggle("live", live);
-  item.quality.disabled = !live;
-  item.quality.value = nasralQuality.get(name) || item.quality.value || "best";
 
-  const sourceAvatar = metas.find(meta => meta.avatarData)?.avatarData || null;
+  const sourceMeta = metas.find(meta => meta.avatarData || meta.avatarUrl) || null;
+  const sourceAvatar = sourceMeta?.avatarData || null;
+  const sourceAvatarUrl = sourceMeta?.avatarUrl || "";
+  const sourceKey = sourceAvatar || sourceAvatarUrl;
   const currentImage = item.avatar.querySelector("img");
-  if (sourceAvatar && (!currentImage || currentImage.src !== sourceAvatar)) {
-    const replacement = createAvatar(sourceAvatar, name);
+  if (sourceKey && (!currentImage || currentImage.dataset.source !== sourceKey)) {
+    const replacement = createAvatar(sourceAvatar, name, sourceAvatarUrl);
     item.avatar.replaceWith(replacement);
     item.avatar = replacement;
-  } else if (!sourceAvatar && currentImage) {
+  } else if (!sourceKey && currentImage) {
     const replacement = createAvatar(null, name);
     item.avatar.replaceWith(replacement);
     item.avatar = replacement;
-  } else if (!sourceAvatar && !currentImage) {
+  } else if (!sourceKey && !currentImage) {
     item.avatar.textContent = name.slice(0,1).toUpperCase();
   }
 
@@ -366,16 +369,6 @@ function createChannelCard(entry) {
   const actions = document.createElement("div");
   actions.className = "channel-actions";
 
-  const quality = createQualitySelect(entry.quality);
-  quality.addEventListener("change", async () => {
-    try {
-      await invoke("set_quality", {url:entry.url, quality:quality.value});
-      entry.quality = quality.value;
-    } catch (error) {
-      showMessage(String(error));
-    }
-  });
-
   const play = document.createElement("button");
   play.type = "button";
   play.className = "channel-play";
@@ -383,7 +376,7 @@ function createChannelCard(entry) {
   play.innerHTML = '<svg viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></svg>';
   play.addEventListener("click", event => {
     event.stopPropagation();
-    startBestLiveStream([entry.url], quality.value);
+    startBestLiveStream([entry.url]);
   });
 
   const remove = document.createElement("button");
@@ -406,15 +399,15 @@ function createChannelCard(entry) {
     }
   });
 
-  actions.append(quality, play, remove);
+  actions.append(play, remove);
   card.append(avatarWrap, name, actions);
 
   card.addEventListener("click", event => {
     if (event.target.closest("button,select")) return;
-    startBestLiveStream([entry.url], quality.value);
+    startBestLiveStream([entry.url]);
   });
 
-  channelCards.set(entry.url, {card, avatar, name, detail, spinner, quality, play, entry});
+  channelCards.set(entry.url, {card, avatar, name, detail, spinner, play, entry});
   updateChannelCard(entry.url);
   return card;
 }
@@ -428,17 +421,16 @@ function updateChannelCard(url) {
   item.card.classList.toggle("active", activeUrl === url);
   item.card.classList.toggle("checking", !meta.statusKnown);
   item.play.disabled = !live;
-  item.quality.disabled = !live && activeUrl !== url;
   item.name.textContent = meta.name || item.entry.name;
   item.detail.textContent = !meta.statusKnown
     ? "Проверка эфира"
     : (!meta.isLive ? "Оффлайн" : (meta.category || "В эфире"));
-  if (item.quality.value !== item.entry.quality) item.quality.value = item.entry.quality;
 
-  if (meta.avatarData) {
+  const avatarSource = meta.avatarData || meta.avatarUrl || "";
+  if (avatarSource) {
     const image = item.avatar.querySelector("img");
-    if (!image || image.src !== meta.avatarData) {
-      const replacement = createAvatar(meta.avatarData, item.entry.name);
+    if (!image || image.dataset.source !== avatarSource) {
+      const replacement = createAvatar(meta.avatarData, item.entry.name, meta.avatarUrl);
       item.avatar.replaceWith(replacement);
       item.avatar = replacement;
     }
@@ -466,25 +458,16 @@ function updateEmptyState() {
   $("sidebar-empty").classList.toggle("hidden", channels.length > 0);
 }
 
-function updateInfoBar() {
+function updatePlayerOverlayInfo() {
   if (!activeUrl) return;
   const meta = getMeta(activeUrl);
-  $("info-bar").classList.remove("hidden");
-  $("info-name").textContent = meta.name || channelName(activeUrl);
-  $("info-title").textContent = meta.title || "";
-  $("info-category").textContent = meta.category || "";
-  $("info-separator").style.display = meta.category ? "" : "none";
-  $("info-live").style.display = meta.isLive ? "inline-flex" : "none";
-  const avatar = $("info-avatar");
-  if (meta.avatarData) {
-    avatar.innerHTML = "";
-    const image = document.createElement("img");
-    image.src = meta.avatarData;
-    image.alt = "";
-    avatar.append(image);
-  } else {
-    avatar.textContent = (meta.name || "S").slice(0,1).toUpperCase();
-  }
+  window.__TAURI__.event.emit("player-overlay-info", {
+    name: meta.name || channelName(activeUrl),
+    title: meta.title || "",
+    category: meta.category || "",
+    platform: meta.platform || platformName(activeUrl),
+    isLive: !!meta.isLive
+  }).catch(() => {});
 }
 
 function setVideoMessage(title, detail = "") {
@@ -499,16 +482,10 @@ function hideVideoMessage() {
 
 function setControlsEnabled(enabled) {
   playbackReady = enabled;
-  $("control-bar").classList.toggle("hidden", !enabled);
-  $("play-pause").disabled = !enabled;
-  $("mute").disabled = !enabled;
-  $("volume").disabled = !enabled;
-  $("fullscreen").disabled = !enabled;
-  $("play-pause").innerHTML = icon(enabled ? svgPaths.pause : svgPaths.play);
-  if (!enabled) $("playback-label").textContent = "Нет активного потока";
+  queueVideoBounds();
 }
 
-async function startStream(url, quality = "best") {
+async function startStream(url, quality = globalQuality) {
   const meta = getMeta(url);
   if (!meta.statusKnown || !meta.isLive || !meta.supported) {
     showMessage("Канал сейчас не в эфире");
@@ -528,10 +505,8 @@ async function startStream(url, quality = "best") {
   for (const [key, item] of channelCards) {
     item.card.classList.toggle("active", key === url);
   }
-  updateInfoBar();
+  updatePlayerOverlayInfo();
   setControlsEnabled(false);
-  $("info-bar").classList.remove("hidden");
-  $("playback-label").textContent = "Подключение к потоку…";
   setVideoMessage("Подключение к потоку…", meta.name + " · " + quality);
   try {
     await invoke("stop_stream");
@@ -539,7 +514,6 @@ async function startStream(url, quality = "best") {
     await new Promise(resolve => requestAnimationFrame(resolve));
     await updateVideoBounds();
     await invoke("set_video_visible", {visible:true});
-    $("playback-label").textContent = meta.name + " · " + quality;
     const startedAt = Date.now();
     playbackTimer = setInterval(async () => {
       try {
@@ -553,10 +527,9 @@ async function startStream(url, quality = "best") {
           clearInterval(playbackTimer);
           playbackTimer = 0;
           setControlsEnabled(true);
-          $("play-pause").innerHTML = icon(svgPaths.pause);
-          $("playback-label").textContent = meta.name + " · " + quality;
+          window.__TAURI__.event.emit("player-overlay-pause-state", {paused:false}).catch(() => {});
           hideVideoMessage();
-          revealControls();
+          queueVideoBounds();
         } else if (Date.now() - startedAt > 45000) {
           clearInterval(playbackTimer);
           playbackTimer = 0;
@@ -591,7 +564,6 @@ async function clearPlayback() {
     clearTimeout(controlsTimer);
     controlsTimer = 0;
   }
-  $("info-bar").classList.add("hidden");
   for (const item of channelCards.values()) item.card.classList.remove("active");
   setControlsEnabled(false);
 }
@@ -602,7 +574,6 @@ async function togglePause() {
     const paused = await invoke("toggle_pause");
     $("play-pause").innerHTML = icon(paused ? svgPaths.play : svgPaths.pause);
     $("play-pause").setAttribute("aria-label", paused ? "Продолжить" : "Пауза");
-    $("playback-label").textContent = paused ? "Пауза" : getMeta(activeUrl).name + " · воспроизведение";
   } catch (error) {
     showMessage(String(error));
   }
@@ -610,9 +581,7 @@ async function togglePause() {
 
 function showMessage(message) {
   $("modal-error").textContent = message;
-  if ($("modal-backdrop").classList.contains("hidden")) {
-    $("playback-label").textContent = message;
-  }
+  if (!activeUrl) setVideoMessage(message);
 }
 
 function openModal() {
@@ -645,14 +614,17 @@ async function refreshChannels() {
 
 async function loadInitialState() {
   try {
-    const [entries, streamers, storedMetadata, startup] = await Promise.all([
+    const [entries, streamers, storedMetadata, startup, savedQuality] = await Promise.all([
       invoke("get_channels"),
       invoke("get_nasral"),
       invoke("get_metadata"),
-      invoke("get_startup_info")
+      invoke("get_startup_info"),
+      invoke("get_global_quality")
     ]);
     channels = entries || [];
     nasral = streamers || [];
+    globalQuality = qualities.includes(savedQuality) ? savedQuality : "best";
+    syncQualitySelectors();
     for (const meta of storedMetadata || []) metadata.set(meta.url, meta);
 
     for (const entry of channels) {
@@ -678,17 +650,6 @@ function buildNasral() {
   }
 }
 
-function revealControls() {
-  if (!activeUrl || !playbackReady) return;
-  document.body.classList.remove("controls-hidden");
-  if (controlsTimer) clearTimeout(controlsTimer);
-  if (isFullscreen) return;
-  controlsTimer = setTimeout(() => {
-    document.body.classList.add("controls-hidden");
-    controlsTimer = 0;
-  }, 3000);
-}
-
 async function updateVideoBounds() {
   const slot = $("video-slot");
   const rect = slot.getBoundingClientRect();
@@ -700,6 +661,16 @@ async function updateVideoBounds() {
     height: Math.max(0, Math.round(rect.height * scale))
   };
   await invoke("set_video_bounds", bounds);
+  try {
+    const [position, windowScale] = await Promise.all([currentWindow.outerPosition(), currentWindow.scaleFactor()]);
+    await invoke("set_player_overlay_bounds", {
+      x: Math.round(position.x + rect.left * windowScale),
+      y: Math.round(position.y + rect.top * windowScale),
+      width: bounds.width,
+      height: bounds.height,
+      visible: playbackReady && !!activeUrl && windowFocused && !document.hidden
+    });
+  } catch {}
 }
 
 function queueVideoBounds() {
@@ -716,12 +687,13 @@ async function toggleFullscreen() {
   if (!playbackReady) return;
   isFullscreen = !isFullscreen;
   document.body.classList.toggle("fullscreen", isFullscreen);
-  document.body.classList.remove("controls-hidden");
   try {
     await invoke("window_toggle_fullscreen", {fullscreen:isFullscreen});
+    window.__TAURI__.event.emit("player-overlay-fullscreen-state", {fullscreen:isFullscreen}).catch(() => {});
   } catch (error) {
     isFullscreen = !isFullscreen;
     document.body.classList.toggle("fullscreen", isFullscreen);
+    window.__TAURI__.event.emit("player-overlay-fullscreen-state", {fullscreen:isFullscreen}).catch(() => {});
     showMessage(String(error));
   }
   queueVideoBounds();
@@ -781,50 +753,46 @@ $("add-modal").addEventListener("submit", async event => {
     $("modal-error").textContent = String(error);
   }
 });
-$("play-pause").addEventListener("click", togglePause);
-$("mute").addEventListener("click", async () => {
-  if (!activeUrl) return;
-  if (isMuted) {
-    $("volume").value = String(muteVolume);
-    $("volume-value").textContent = muteVolume + "%";
-    await invoke("set_volume", {value:muteVolume});
-    isMuted = false;
-    $("mute").innerHTML = icon(svgPaths.volume);
-  } else {
-    muteVolume = Number($("volume").value) || 80;
-    $("volume").value = "0";
-    $("volume-value").textContent = "0%";
-    await invoke("set_volume", {value:0});
-    isMuted = true;
-    $("mute").innerHTML = icon(svgPaths.mute);
-  }
-});
-$("volume").addEventListener("input", async () => {
-  const value = Number($("volume").value);
-  $("volume-value").textContent = value + "%";
-  if (value > 0 && isMuted) {
-    isMuted = false;
-    $("mute").innerHTML = icon(svgPaths.volume);
-  }
-  if (value === 0 && !isMuted) {
-    isMuted = true;
-    $("mute").innerHTML = icon(svgPaths.mute);
-  }
+$("empty-quality").addEventListener("change", async () => {
+  const quality = $("empty-quality").value;
   try {
-    await invoke("set_volume", {value});
-  } catch {}
+    await invoke("set_global_quality", {quality});
+    globalQuality = quality;
+    syncQualitySelectors();
+    if (activeUrl) startStream(activeUrl, globalQuality);
+  } catch (error) {
+    showMessage(String(error));
+  }
 });
-$("fullscreen").addEventListener("click", toggleFullscreen);
-listen("video-click", () => {
-  if (!playbackReady) return;
-  revealControls();
-  togglePause();
-});
-listen("video-double-click", () => {
+listen("player-overlay-toggle-pause", togglePause);
+listen("player-overlay-toggle-fullscreen", () => {
   if (playbackReady) toggleFullscreen();
 });
-$("main-area").addEventListener("pointermove", revealControls);
-$("main-area").addEventListener("pointerenter", revealControls);
+listen("player-overlay-quality-changed", event => {
+  const quality = event.payload;
+  if (!qualities.includes(quality)) return;
+  globalQuality = quality;
+  syncQualitySelectors();
+  if (activeUrl) startStream(activeUrl, globalQuality);
+});
+listen("player-overlay-ready", updatePlayerOverlayInfo);
+listen("tauri://blur", () => {
+  windowFocused = false;
+  queueVideoBounds();
+});
+listen("tauri://focus", () => {
+  windowFocused = true;
+  queueVideoBounds();
+});
+window.addEventListener("focus", () => {
+  windowFocused = true;
+  queueVideoBounds();
+});
+window.addEventListener("blur", () => {
+  windowFocused = false;
+  queueVideoBounds();
+});
+document.addEventListener("visibilitychange", queueVideoBounds);
 listen("tauri://resize", queueVideoBounds);
 listen("tauri://move", queueVideoBounds);
 window.addEventListener("resize", queueVideoBounds);
@@ -834,6 +802,11 @@ window.addEventListener("keydown", event => {
     else if (isFullscreen) toggleFullscreen();
   }
 });
+
+function syncQualitySelectors() {
+  const empty = $("empty-quality");
+  if (empty && empty.value !== globalQuality) empty.value = globalQuality;
+}
 
 async function refreshSingleChannel(url) {
   try {

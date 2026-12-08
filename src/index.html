@@ -60,33 +60,10 @@
             </div>
             <div id="video-state-title">Выберите канал для просмотра</div>
             <div id="video-state-detail">Twitch · Kick · VK Video Live · GoodGame</div>
+            <div class="empty-quality"><label for="empty-quality">Качество по умолчанию</label><select id="empty-quality"><option value="best">best</option><option value="1080p60">1080p60</option><option value="720p60">720p60</option><option value="480p30">480p30</option><option value="360p30">360p30</option><option value="160p30">160p30</option><option value="audio_only">audio only</option></select></div>
           </div>
         </div>
       </section>
-      <section id="info-bar" class="hidden">
-        <div id="info-avatar" class="info-avatar">S</div>
-        <div class="info-copy">
-          <div id="info-title" class="info-title"></div>
-          <div class="info-meta"><span id="info-name"></span><span id="info-separator">•</span><span id="info-category"></span></div>
-        </div>
-        <div id="info-live" class="live-pill"><span></span>LIVE</div>
-      </section>
-      <footer id="control-bar" class="hidden">
-        <div class="controls-left">
-          <button id="play-pause" class="control-button" aria-label="Пауза" disabled>
-            <svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
-          </button>
-          <button id="mute" class="control-button compact-control" aria-label="Выключить звук" disabled>
-            <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3a3.5 3.5 0 0 0-2.5-3.35v6.7a3.5 3.5 0 0 0 2.5-3.35z"/></svg>
-          </button>
-          <input id="volume" type="range" min="0" max="100" value="80" disabled>
-          <span id="volume-value">80%</span>
-        </div>
-        <div id="playback-label">Нет активного потока</div>
-        <button id="fullscreen" class="control-button" aria-label="Полный экран" disabled>
-          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-        </button>
-      </footer>
     </main>
   </div>
 </div>

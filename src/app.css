@@ -950,3 +950,30 @@ body.fullscreen #main-area:hover #control-bar {
 .window-actions {
   cursor: default;
 }
+
+#video-panel, #video-slot { flex: 1 1 auto; height: 100%; }
+#video-state { pointer-events: auto; }
+.empty-quality {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 8px;
+  color: #888891;
+  font-size: 11px;
+}
+.empty-quality select {
+  min-width: 104px;
+  height: 29px;
+  padding: 0 8px;
+  color: #efeff1;
+  background: #19191d;
+  border: 1px solid #393940;
+  border-radius: 5px;
+  font-size: 11px;
+}
+body.fullscreen #titlebar,
+body.fullscreen #sidebar { display: none; }
+body.fullscreen #workspace,
+body.fullscreen #main-area,
+body.fullscreen #video-panel,
+body.fullscreen #video-slot { width: 100%; height: 100%; }

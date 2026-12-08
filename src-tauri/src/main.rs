@@ -11,8 +11,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::ptr::null_mut;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State};
 use tauri::webview::WebviewWindow;
 use video_host::VideoHost;
 use vlc::{PlaybackState, VlcPlayer};
@@ -22,7 +23,11 @@ use windows_sys::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+};
 
 struct AppState {
     app_dir: PathBuf,
@@ -35,6 +40,7 @@ struct AppState {
     current_url: Mutex<Option<String>>,
     audio_only: AtomicBool,
     volume: AtomicI32,
+    global_quality: Mutex<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -127,6 +133,7 @@ fn add_channel(raw: String, state: State<'_, AppState>) -> Result<ChannelEntry, 
     if name.is_empty() {
         return Err("Не удалось определить имя канала из ссылки".to_string());
     }
+    let quality = lock(&state.global_quality)?.clone();
     let mut channels = lock(&state.channels)?;
     if channels.iter().any(|entry| entry.url.eq_ignore_ascii_case(&url)) {
         return Err("Этот канал уже добавлен".to_string());
@@ -134,7 +141,7 @@ fn add_channel(raw: String, state: State<'_, AppState>) -> Result<ChannelEntry, 
     let entry = ChannelEntry {
         name,
         url,
-        quality: "best".to_string(),
+        quality,
     };
     channels.push(entry.clone());
     backend::save_channels(&state.app_dir, &channels)?;
@@ -163,14 +170,25 @@ fn delete_channel(url: String, state: State<'_, AppState>) -> Result<(), String>
 }
 
 #[tauri::command]
-fn set_quality(url: String, quality: String, state: State<'_, AppState>) -> Result<(), String> {
+fn get_global_quality(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(lock(&state.global_quality)?.clone())
+}
+
+#[tauri::command]
+fn set_global_quality(quality: String, state: State<'_, AppState>) -> Result<(), String> {
     if !backend::valid_quality(&quality) {
         return Err("Неизвестное качество потока".to_string());
     }
-    let mut channels = lock(&state.channels)?;
-    let entry = channels.iter_mut().find(|entry| entry.url == url).ok_or_else(|| "Канал не найден".to_string())?;
-    entry.quality = quality;
-    backend::save_channels(&state.app_dir, &channels)
+    {
+        let mut channels = lock(&state.channels)?;
+        for entry in channels.iter_mut() {
+            entry.quality = quality.clone();
+        }
+        backend::save_channels(&state.app_dir, &channels)?;
+    }
+    backend::save_global_quality(&state.app_dir, &quality)?;
+    *lock(&state.global_quality)? = quality;
+    Ok(())
 }
 
 #[tauri::command]
@@ -198,14 +216,9 @@ async fn refresh_all(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, Str
 
 #[tauri::command]
 async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    let selected_quality = if let Some(quality) = quality {
-        quality
-    } else {
-        lock(&state.channels)?
-            .iter()
-            .find(|entry| entry.url == url)
-            .map(|entry| entry.quality.clone())
-            .unwrap_or_else(|| "best".to_string())
+    let selected_quality = match quality {
+        Some(value) => value,
+        None => lock(&state.global_quality)?.clone(),
     };
     if !backend::valid_quality(&selected_quality) {
         return Err("Неизвестное качество потока".to_string());
@@ -307,6 +320,11 @@ fn set_volume(value: i32, state: State<'_, AppState>) -> Result<i32, String> {
 }
 
 #[tauri::command]
+fn get_volume(state: State<'_, AppState>) -> i32 {
+    state.volume.load(Ordering::Acquire)
+}
+
+#[tauri::command]
 fn get_playback_state(state: State<'_, AppState>) -> Result<PlaybackState, String> {
     let player = lock(&state.player)?;
     Ok(player.state(state.audio_only.load(Ordering::Acquire)))
@@ -324,6 +342,26 @@ fn set_video_bounds(x: i32, y: i32, width: i32, height: i32, state: State<'_, Ap
 fn set_video_visible(visible: bool, state: State<'_, AppState>) -> Result<(), String> {
     if let Some(video) = lock(&state.video)?.as_ref() {
         video.set_visible(visible);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_player_overlay_bounds(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    visible: bool,
+    app: AppHandle,
+) -> Result<(), String> {
+    let overlay = app.get_webview_window("player-overlay").ok_or_else(|| "Окно управления плеером не найдено".to_string())?;
+    overlay.set_position(PhysicalPosition::new(x, y)).map_err(|error| error.to_string())?;
+    overlay.set_size(PhysicalSize::new(width.max(1) as u32, height.max(1) as u32)).map_err(|error| error.to_string())?;
+    if visible {
+        overlay.show().map_err(|error| error.to_string())?;
+    } else {
+        overlay.hide().map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -385,6 +423,31 @@ fn open_external(url: String) -> Result<(), String> {
 
     #[cfg(not(target_os = "windows"))]
     Err("Открытие внешних ссылок поддерживается в Windows-сборке".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn configure_player_overlay(window: &WebviewWindow) -> Result<(), String> {
+    let handle = window.hwnd().map_err(|error| error.to_string())?;
+    let hwnd = handle.0 as HWND;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize | WS_EX_TOOLWINDOW as isize);
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_player_overlay(_: &WebviewWindow) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -470,7 +533,13 @@ fn main() {
             backend::write_log(&app_dir, "Tauri setup: application directory resolved");
             let client = backend::http_client().map_err(SetupError)?;
             backend::write_log(&app_dir, "Tauri setup: HTTP client created");
-            let channels = backend::load_channels(&app_dir);
+            let mut channels = backend::load_channels(&app_dir);
+            let migration_quality = channels.first().map(|entry| entry.quality.as_str()).unwrap_or("best");
+            let global_quality = backend::load_global_quality(&app_dir, migration_quality);
+            for entry in channels.iter_mut() {
+                entry.quality = global_quality.clone();
+            }
+            backend::save_channels(&app_dir, &channels).map_err(SetupError)?;
             let player = VlcPlayer::uninitialized();
             backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
 
@@ -485,7 +554,13 @@ fn main() {
                 current_url: Mutex::new(None),
                 audio_only: AtomicBool::new(false),
                 volume: AtomicI32::new(80),
+                global_quality: Mutex::new(global_quality),
             });
+            if let Some(overlay) = app.get_webview_window("player-overlay") {
+                overlay.set_always_on_top(true).map_err(|error| SetupError(error.to_string()))?;
+                configure_player_overlay(&overlay).map_err(SetupError)?;
+                overlay.hide().map_err(|error| SetupError(error.to_string()))?;
+            }
             backend::write_log(&app_dir, "Tauri setup completed");
             Ok(())
         })
@@ -496,15 +571,18 @@ fn main() {
             get_startup_info,
             add_channel,
             delete_channel,
-            set_quality,
+            get_global_quality,
+            set_global_quality,
             refresh_channel,
             refresh_all,
             play_stream,
             stop_stream,
             toggle_pause,
             set_volume,
+            get_volume,
             get_playback_state,
             set_video_bounds,
+            set_player_overlay_bounds,
             set_video_visible,
             window_minimize,
             window_toggle_maximize,

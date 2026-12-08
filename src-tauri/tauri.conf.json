@@ -26,10 +26,30 @@
         "decorations": false,
         "transparent": false,
         "shadow": true
+      },
+      {
+        "label": "player-overlay",
+        "title": "Player overlay",
+        "url": "overlay.html",
+        "width": 900,
+        "height": 540,
+        "minWidth": 1,
+        "minHeight": 1,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "decorations": false,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "visible": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' data:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost;"
+      "csp": "default-src 'self' data:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost;"
     }
   },
   "bundle": {

@@ -56,6 +56,36 @@ pub fn valid_quality(value: &str) -> bool {
     QUALITIES.contains(&value)
 }
 
+pub fn load_global_quality(app_dir: &Path, fallback: &str) -> String {
+    let path = app_dir.join("settings.json");
+    if let Ok(contents) = fs::read_to_string(path) {
+        if let Ok(value) = serde_json::from_str::<Value>(&contents) {
+            if let Some(quality) = value.get("quality").and_then(Value::as_str) {
+                if valid_quality(quality) {
+                    return quality.to_string();
+                }
+            }
+        }
+    }
+    let quality = if valid_quality(fallback) { fallback } else { "best" };
+    let _ = save_global_quality(app_dir, quality);
+    quality.to_string()
+}
+
+pub fn save_global_quality(app_dir: &Path, quality: &str) -> Result<(), String> {
+    if !valid_quality(quality) {
+        return Err("Неизвестное качество потока".to_string());
+    }
+    let path = app_dir.join("settings.json");
+    let temporary = app_dir.join("settings.json.tmp");
+    let bytes = serde_json::to_vec_pretty(&json!({"quality":quality})).map_err(|error| error.to_string())?;
+    fs::write(&temporary, bytes).map_err(|error| format!("Не удалось записать settings.json: {error}"))?;
+    if path.exists() {
+        fs::remove_file(&path).map_err(|error| format!("Не удалось заменить settings.json: {error}"))?;
+    }
+    fs::rename(&temporary, &path).map_err(|error| format!("Не удалось сохранить settings.json: {error}"))
+}
+
 pub fn load_channels(app_dir: &Path) -> Vec<ChannelEntry> {
     let path = app_dir.join("channels.json");
     let Ok(bytes) = fs::read(path) else {
