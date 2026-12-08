@@ -153,7 +153,9 @@ function createAvatar(data, name, remoteUrl = "") {
     candidates.push("https://wsrv.nl/?url=" + encoded + "&output=webp");
     candidates.push("https://images.weserv.nl/?url=" + encoded + "&output=webp");
   }
-  if (name) candidates.push("https://unavatar.io/kick/" + encodeURIComponent(name.toLowerCase()));
+  if (remoteUrl && /kick\.com|files\.kick\.com|unavatar\.io\/kick/i.test(remoteUrl)) {
+    candidates.push("https://unavatar.io/kick/" + encodeURIComponent(name.toLowerCase()));
+  }
   const unique = [...new Set(candidates)];
   if (!unique.length) {
     avatar.textContent = (name || "?").slice(0,1).toUpperCase();
@@ -569,11 +571,10 @@ async function clearPlayback() {
 }
 
 async function togglePause() {
-  if (!activeUrl || $("play-pause").disabled) return;
+  if (!activeUrl || !playbackReady) return;
   try {
     const paused = await invoke("toggle_pause");
-    $("play-pause").innerHTML = icon(paused ? svgPaths.play : svgPaths.pause);
-    $("play-pause").setAttribute("aria-label", paused ? "Продолжить" : "Пауза");
+    window.__TAURI__.event.emit("player-overlay-pause-state", {paused}).catch(() => {});
   } catch (error) {
     showMessage(String(error));
   }
