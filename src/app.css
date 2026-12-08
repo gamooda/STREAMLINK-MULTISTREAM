@@ -254,6 +254,10 @@ button:focus, input:focus, select:focus {
 }
 .streamer-card.live, .channel-card.live {
   border-color: #2b4935;
+  cursor: pointer;
+}
+.streamer-card.live .avatar-wrap, .channel-card.live .avatar-wrap {
+  cursor: pointer;
 }
 .streamer-card.active, .channel-card.active {
   background: #282132;
@@ -567,7 +571,8 @@ button:focus, input:focus, select:focus {
   width: 29px;
   height: 29px;
   fill: var(--purple);
-  transform: translateX(2px);
+  display: block;
+  transform: translateX(-2px);
 }
 #video-state-title {
   font-size: 14px;
