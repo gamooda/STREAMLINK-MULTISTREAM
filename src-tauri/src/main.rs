@@ -108,6 +108,30 @@ fn terminate_streamlink_child(child: &mut Child) {
     }
 }
 
+fn preserve_previous_metadata(current: &mut ChannelMeta, previous: Option<&ChannelMeta>) {
+    let Some(previous) = previous else {
+        return;
+    };
+    if !current.status_known {
+        current.status_known = previous.status_known;
+        current.is_live = previous.is_live;
+        if current.title.is_empty() {
+            current.title = previous.title.clone();
+        }
+        if current.category.is_empty() {
+            current.category = previous.category.clone();
+        }
+    }
+    if current.avatar_url.is_empty() {
+        current.avatar_url = previous.avatar_url.clone();
+    }
+    if current.avatar_data.is_none()
+        && (current.avatar_url == previous.avatar_url || current.avatar_url.is_empty())
+    {
+        current.avatar_data = previous.avatar_data.clone();
+    }
+}
+
 fn lock<'a, T>(mutex: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, String> {
     mutex.lock().map_err(|_| "Внутренняя блокировка приложения повреждена".to_string())
 }
@@ -220,8 +244,12 @@ fn set_global_quality(quality: String, state: State<'_, AppState>) -> Result<(),
 async fn refresh_channel(url: String, state: State<'_, AppState>) -> Result<ChannelMeta, String> {
     let client = state.client.clone();
     let app_dir = state.app_dir.clone();
-    let meta = backend::refresh_channel(&client, &app_dir, &url).await;
-    lock(&state.metadata)?.insert(url, meta.clone());
+    let mut meta = backend::refresh_channel(&client, &app_dir, &url).await;
+    {
+        let mut metadata = lock(&state.metadata)?;
+        preserve_previous_metadata(&mut meta, metadata.get(&url));
+        metadata.insert(url, meta.clone());
+    }
     Ok(meta)
 }
 
@@ -232,8 +260,12 @@ async fn refresh_all(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, Str
     let app_dir = state.app_dir.clone();
     let mut results = Vec::with_capacity(urls.len());
     for url in urls {
-        let meta = backend::refresh_channel(&client, &app_dir, &url).await;
-        lock(&state.metadata)?.insert(url, meta.clone());
+        let mut meta = backend::refresh_channel(&client, &app_dir, &url).await;
+        {
+            let mut metadata = lock(&state.metadata)?;
+            preserve_previous_metadata(&mut meta, metadata.get(&url));
+            metadata.insert(url, meta.clone());
+        }
         results.push(meta);
     }
     Ok(results)
