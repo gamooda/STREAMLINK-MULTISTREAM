@@ -12,7 +12,7 @@ use std::process::ExitStatus;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 use url::Url;
 
@@ -692,38 +692,35 @@ pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str) ->
     let mut child = command.kill_on_drop(true).spawn().map_err(|error| format!("Не удалось запустить Streamlink: {error}"))?;
     let stdout = child.stdout.take().ok_or_else(|| "Не удалось открыть stdout Streamlink".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "Не удалось открыть stderr Streamlink".to_string())?;
-    let (sender, receiver) = oneshot::channel();
-    spawn_proxy_output(stdout, app_dir.to_path_buf(), "stdout", None);
-    spawn_proxy_output(stderr, app_dir.to_path_buf(), "stderr", Some(sender));
-    let local_url = match timeout(Duration::from_secs(30), receiver).await {
-        Ok(Ok(value)) => value,
-        Ok(Err(_)) => {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    spawn_proxy_output(stdout, app_dir.to_path_buf(), "stdout", sender.clone());
+    spawn_proxy_output(stderr, app_dir.to_path_buf(), "stderr", sender);
+    let local_url = match timeout(Duration::from_secs(30), receiver.recv()).await {
+        Ok(Some(value)) => value,
+        Ok(None) => {
             let _ = child.kill().await;
             return Err("Streamlink завершился до запуска локального видеопотока".to_string());
         }
         Err(_) => {
             let _ = child.kill().await;
-            write_log(app_dir, "Streamlink: timed out while waiting for local HTTP server");
-            return Err("Streamlink не запустил локальный видеопоток за 30 секунд".to_string());
+            write_log(app_dir, "Streamlink: timed out while waiting for local HTTP server URL in stdout and stderr");
+            return Err("Streamlink не сообщил адрес локального видеопотока. Проверьте streamlink-multistream.log".to_string());
         }
     };
     write_log(app_dir, &format!("Streamlink: local HTTP relay ready at {local_url}"));
     Ok((child, local_url))
 }
 
-fn spawn_proxy_output<R>(output: R, app_dir: PathBuf, channel: &'static str, sender: Option<oneshot::Sender<String>>)
+fn spawn_proxy_output<R>(output: R, app_dir: PathBuf, channel: &'static str, sender: mpsc::UnboundedSender<String>)
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
-        let mut sender = sender;
         let mut lines = BufReader::new(output).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             write_log(&app_dir, &format!("Streamlink {channel}: {line}"));
             if let Some(url) = extract_external_http_url(&line) {
-                if let Some(sender) = sender.take() {
-                    let _ = sender.send(url);
-                }
+                let _ = sender.send(url);
             }
         }
     });
