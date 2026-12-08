@@ -55,6 +55,8 @@ $("overlay-root").addEventListener("pointerleave", hideControls);
 $("overlay-root").addEventListener("mousemove", showControls);
 $("overlay-root").addEventListener("mouseenter", showControls);
 $("overlay-root").addEventListener("mouseleave", hideControls);
+document.addEventListener("pointermove", showControls, {passive:true});
+window.addEventListener("mousemove", showControls, {passive:true});
 $("overlay-root").addEventListener("click", event => {
   if (event.target.closest("button,select,input")) return;
   if (clickTimer) clearTimeout(clickTimer);
