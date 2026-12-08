@@ -406,6 +406,26 @@ async fn download_avatar(client: &Client, app_dir: &Path, channel_url: &str, met
     meta.avatar_url = candidate;
 }
 
+async fn fetch_image(client: &Client, url: &str, kick: bool) -> Option<Vec<u8>> {
+    let mut request = client
+        .get(url)
+        .header(USER_AGENT, USER_AGENT_VALUE)
+        .header(ACCEPT, "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+    if kick {
+        request = request.header(REFERER, "https://kick.com/").header(ORIGIN, "https://kick.com");
+    }
+    let response = request.send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.bytes().await.ok()?.to_vec();
+    if is_image(&bytes) {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
 fn load_avatar_cache(app_dir: &Path, channel_url: &str) -> Option<(Option<String>, String)> {
     let key = hash_url(channel_url);
     let directory = app_dir.join("avatars");
