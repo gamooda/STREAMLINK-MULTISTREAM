@@ -4,6 +4,11 @@ version = "0.2.0"
 description = "Streamlink Multistream"
 authors = ["Gamoda"]
 edition = "2021"
+autobins = false
+
+[[bin]]
+name = "streamlink_multistream"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2" }
