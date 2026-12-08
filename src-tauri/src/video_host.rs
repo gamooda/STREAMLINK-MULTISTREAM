@@ -23,6 +23,7 @@ pub fn set_app_handle(handle: AppHandle) {
 pub struct VideoHost {
     video: HWND,
     overlay: HWND,
+    overlay_error: Option<u32>,
 }
 
 unsafe impl Send for VideoHost {}
@@ -86,18 +87,23 @@ impl VideoHost {
             )
         };
         if overlay.is_null() {
-            return Ok(Self { video, overlay: null_mut() });
+            let error = unsafe { GetLastError() };
+            return Ok(Self { video, overlay: null_mut(), overlay_error: Some(error) });
         }
 
+        unsafe {
+            SetLastError(0);
+        }
         let layered = unsafe { SetLayeredWindowAttributes(overlay, 0, 1, LWA_ALPHA) };
         if layered == 0 {
+            let error = unsafe { GetLastError() };
             unsafe {
                 DestroyWindow(overlay);
             }
-            return Ok(Self { video, overlay: null_mut() });
+            return Ok(Self { video, overlay: null_mut(), overlay_error: Some(error) });
         }
 
-        Ok(Self { video, overlay })
+        Ok(Self { video, overlay, overlay_error: None })
     }
 
     pub fn video_hwnd(&self) -> *mut c_void {
@@ -106,6 +112,10 @@ impl VideoHost {
 
     pub fn has_overlay(&self) -> bool {
         !self.overlay.is_null()
+    }
+
+    pub fn overlay_error(&self) -> Option<u32> {
+        self.overlay_error
     }
 
     pub fn set_bounds(&self, x: i32, y: i32, width: i32, height: i32) {
