@@ -51,7 +51,7 @@ $("overlay-root").addEventListener("click", event => {
   clickTimer = setTimeout(() => {
     clickTimer = 0;
     emit("player-overlay-toggle-pause").catch(() => {});
-  }, 240);
+  }, 500);
 });
 $("overlay-root").addEventListener("dblclick", event => {
   if (event.target.closest("button,select,input")) return;
