@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 use tauri::webview::WebviewWindow;
 use video_host::VideoHost;
@@ -239,7 +240,9 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
         let mut video = lock(&state.video)?;
         if video.is_none() {
             let window = main_window(&app)?;
-            let created = create_video_host(&window)?;
+            backend::write_log(&app_dir, "Playback: requesting native video surface on the main thread");
+            let created = create_video_host_on_main_thread(&window)?;
+            backend::write_log(&app_dir, "Playback: native video surface created on the main thread");
             created.set_visible(false);
             *video = Some(created);
             video_host::set_app_handle(app.clone());
@@ -393,6 +396,17 @@ fn create_video_host(_: &WebviewWindow) -> Result<VideoHost, String> {
     Err("Видеоповерхность поддерживается только в Windows-сборке".to_string())
 }
 
+fn create_video_host_on_main_thread(window: &WebviewWindow) -> Result<VideoHost, String> {
+    let window_for_main_thread = window.clone();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    window.run_on_main_thread(move || {
+        let result = create_video_host(&window_for_main_thread);
+        let _ = sender.send(result);
+    }).map_err(|error| format!("Не удалось передать создание видеоповерхности главному потоку: {error}"))?;
+    receiver.recv_timeout(Duration::from_secs(10))
+        .map_err(|error| format!("Главный поток не создал видеоповерхность: {error}"))?
+}
+
 fn startup_log(message: &str) {
     if let Ok(executable) = std::env::current_exe() {
         if let Some(directory) = executable.parent() {
@@ -439,6 +453,14 @@ fn main() {
     }
 
     let builder = tauri::Builder::default()
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+            {
+                startup_log("Frontend page loaded; showing main window");
+                let _ = webview.window().show();
+            }
+        })
         .setup(|app| {
             startup_log("Tauri setup entered");
             let app_dir = backend::app_directory().map_err(SetupError)?;
