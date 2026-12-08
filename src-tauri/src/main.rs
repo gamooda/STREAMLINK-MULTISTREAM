@@ -269,7 +269,9 @@ async fn play_stream(url: String, quality: Option<String>, app: AppHandle, state
 fn stop_stream(state: State<'_, AppState>) -> Result<(), String> {
     state.session.fetch_add(1, Ordering::AcqRel);
     lock(&state.player)?.stop();
-    lock(&state.video)?.set_visible(false);
+    if let Some(video) = lock(&state.video)?.as_ref() {
+        video.set_visible(false);
+    }
     *lock(&state.current_url)? = None;
     state.audio_only.store(false, Ordering::Release);
     Ok(())
