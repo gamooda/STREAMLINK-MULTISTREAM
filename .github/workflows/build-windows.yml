@@ -208,6 +208,12 @@ jobs:
           $smokeProcess = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
           if ($smokeProcess.ExitCode -ne 0) { throw "VLC smoke test failed: $($smokeProcess.ExitCode)" }
 
+          $startupProcess = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          $startupProcess.Refresh()
+          if ($startupProcess.HasExited) { throw "Application startup smoke test failed with exit code $($startupProcess.ExitCode)" }
+          Stop-Process -Id $startupProcess.Id -Force
+
           $exeSize = (Get-Item $exe).Length
           Write-Host ("Packaged application executable: {0:N2} MB" -f ($exeSize / 1MB))
           $package = Join-Path $env:RUNNER_TEMP 'Streamlink-Multistream-Windows.zip'

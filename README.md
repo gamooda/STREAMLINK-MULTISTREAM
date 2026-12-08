@@ -14,7 +14,7 @@ Windows x64 desktop player built with Rust and Tauri v2. The interface uses stat
 - Window controls and frameless window.
 - channels.json and avatars cache stored beside the executable.
 
-The application keeps one active video player. Selecting another channel switches the current stream. W.TV entries are displayed but cannot be checked or played through Streamlink.
+The application keeps one active video player. Selecting another channel switches the current stream. VLC initializes on the first playback instead of during startup. W.TV entries are displayed but cannot be checked or played through Streamlink. Startup and panic diagnostics are written to streamlink-multistream.log beside the executable.
 
 ## Windows package
 

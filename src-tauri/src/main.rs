@@ -105,10 +105,17 @@ fn get_metadata(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, String> 
 
 #[tauri::command]
 fn get_startup_info(state: State<'_, AppState>) -> Result<StartupInfo, String> {
-    let player = lock(&state.player)?;
+    let plugin_dir = if state.app_dir.join("vlc").join("plugins").is_dir() {
+        state.app_dir.join("vlc").join("plugins")
+    } else {
+        state.app_dir.join("plugins")
+    };
+    let ready = state.app_dir.join("libvlc.dll").is_file()
+        && state.app_dir.join("libvlccore.dll").is_file()
+        && plugin_dir.is_dir();
     Ok(StartupInfo {
-        ready: player.is_ready(),
-        error: player.error(),
+        ready,
+        error: if ready { None } else { Some("Не найдены файлы VLC или папка plugins рядом с приложением".to_string()) },
     })
 }
 
@@ -220,7 +227,18 @@ async fn play_stream(url: String, quality: Option<String>, state: State<'_, AppS
     }
 
     let volume = state.volume.load(Ordering::Acquire);
-    lock(&state.player)?.open_stream(&stream_url, volume)?;
+    {
+        let mut player = lock(&state.player)?;
+        if !player.is_ready() {
+            backend::write_log(&app_dir, "Playback: loading VLC runtime");
+            let mut initialized = VlcPlayer::new(&app_dir)?;
+            backend::write_log(&app_dir, "Playback: VLC runtime initialized");
+            initialized.set_hwnd(lock(&state.video)?.video_hwnd())?;
+            backend::write_log(&app_dir, "Playback: VLC connected to the native video surface");
+            *player = initialized;
+        }
+        player.open_stream(&stream_url, volume)?;
+    }
     if state.session.load(Ordering::Acquire) != session {
         lock(&state.player)?.stop();
         return Err("Запуск потока отменён".to_string());
@@ -346,6 +364,23 @@ fn create_video_host(_: &WebviewWindow) -> Result<VideoHost, String> {
     Err("Видеоповерхность поддерживается только в Windows-сборке".to_string())
 }
 
+fn startup_log(message: &str) {
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(directory) = executable.parent() {
+            backend::write_log(directory, message);
+        }
+    }
+}
+
+fn install_panic_logger() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let details = format!("PANIC: {info}\n{}", std::backtrace::Backtrace::force_capture());
+        startup_log(&details);
+        previous(info);
+    }));
+}
+
 fn smoke_test() -> i32 {
     let app_dir = match backend::app_directory() {
         Ok(path) => path,
@@ -368,36 +403,31 @@ fn smoke_test() -> i32 {
 }
 
 fn main() {
+    install_panic_logger();
+    startup_log("Application process started");
     if std::env::args().any(|argument| argument == "--smoke-test") {
         std::process::exit(smoke_test());
     }
 
     let builder = tauri::Builder::default()
         .setup(|app| {
+            startup_log("Tauri setup entered");
             let app_dir = backend::app_directory().map_err(SetupError)?;
+            backend::write_log(&app_dir, "Tauri setup: application directory resolved");
             let client = backend::http_client().map_err(SetupError)?;
+            backend::write_log(&app_dir, "Tauri setup: HTTP client created");
             let channels = backend::load_channels(&app_dir);
             let window = app.get_webview_window("main").ok_or_else(|| SetupError("Главное окно Tauri не найдено".to_string()))?;
+            backend::write_log(&app_dir, "Tauri setup: main window found");
             let video = create_video_host(&window).map_err(SetupError)?;
+            backend::write_log(&app_dir, "Tauri setup: native video surface created");
             video_host::set_app_handle(app.handle().clone());
-
-            let mut player = match VlcPlayer::new(&app_dir) {
-                Ok(player) => player,
-                Err(error) => {
-                    backend::write_log(&app_dir, &format!("VLC initialization failed: {error}"));
-                    VlcPlayer::failed(error)
-                }
-            };
-            if player.is_ready() {
-                if let Err(error) = player.set_hwnd(video.video_hwnd()) {
-                    backend::write_log(&app_dir, &format!("VLC HWND binding failed: {error}"));
-                    player = VlcPlayer::failed(error);
-                }
-            }
+            let player = VlcPlayer::uninitialized();
+            backend::write_log(&app_dir, "Tauri setup: VLC initialization deferred until first playback");
             video.set_visible(false);
 
             app.manage(AppState {
-                app_dir,
+                app_dir: app_dir.clone(),
                 client,
                 channels: Mutex::new(channels),
                 metadata: Mutex::new(HashMap::new()),
@@ -408,6 +438,7 @@ fn main() {
                 audio_only: AtomicBool::new(false),
                 volume: AtomicI32::new(80),
             });
+            backend::write_log(&app_dir, "Tauri setup completed");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -434,7 +465,9 @@ fn main() {
             open_external
         ]);
 
+    startup_log("Tauri event loop starting");
     if let Err(error) = builder.run(tauri::generate_context!()) {
+        startup_log(&format!("Application startup failed: {error}"));
         eprintln!("Application startup failed: {error}");
         std::process::exit(1);
     }

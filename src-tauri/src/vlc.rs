@@ -51,8 +51,8 @@ pub struct PlaybackState {
 }
 
 pub struct VlcPlayer {
-    _core: Option<Library>,
     _library: Option<Library>,
+    _core: Option<Library>,
     functions: Option<Functions>,
     instance: Instance,
     player: Player,
@@ -64,6 +64,19 @@ pub struct VlcPlayer {
 unsafe impl Send for VlcPlayer {}
 
 impl VlcPlayer {
+    pub fn uninitialized() -> Self {
+        Self {
+            _library: None,
+            _core: None,
+            functions: None,
+            instance: std::ptr::null_mut(),
+            player: std::ptr::null_mut(),
+            error: None,
+            paused: false,
+            volume: 80,
+        }
+    }
+
     pub fn new(app_dir: &Path) -> Result<Self, String> {
         let core_path = app_dir.join("libvlccore.dll");
         let library_path = app_dir.join("libvlc.dll");
@@ -133,8 +146,8 @@ impl VlcPlayer {
         }
 
         Ok(Self {
-            _core: Some(core),
             _library: Some(library),
+            _core: Some(core),
             functions: Some(functions),
             instance,
             player,
@@ -146,8 +159,8 @@ impl VlcPlayer {
 
     pub fn failed(error: String) -> Self {
         Self {
-            _core: None,
             _library: None,
+            _core: None,
             functions: None,
             instance: std::ptr::null_mut(),
             player: std::ptr::null_mut(),
