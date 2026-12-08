@@ -668,7 +668,7 @@ fn main() {
                     if let Some(video) = video.as_ref() {
                         video.set_visible(false);
                     }
-                }
+                };
             }
         }),
         Err(error) => {
