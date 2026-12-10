@@ -6,6 +6,9 @@ mod vlc;
 
 use backend::{ChannelEntry, ChannelMeta};
 use reqwest::Client;
+use base64::Engine;
+use sha2::{Digest, Sha256};
+use std::fs;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -398,6 +401,56 @@ fn stop_stream(state: State<'_, AppState>) -> Result<(), String> {
     *lock(&state.current_url)? = None;
     state.audio_only.store(false, Ordering::Release);
     Ok(())
+}
+
+fn last_frame_path(app_dir: &PathBuf, url: &str) -> PathBuf {
+    let digest = Sha256::digest(url.as_bytes());
+    let key = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    app_dir.join("cache").join("last_frames").join(format!("{key}.png"))
+}
+
+fn read_last_frame(path: &PathBuf) -> Result<Option<String>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = fs::read(path).map_err(|error| format!("Не удалось прочитать сохранённый кадр: {error}"))?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+#[tauri::command]
+fn capture_last_frame(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let Some(url) = lock(&state.current_url)?.clone() else {
+        return Ok(None);
+    };
+    let path = last_frame_path(&state.app_dir, &url);
+    let parent = path.parent().ok_or_else(|| "Не удалось определить папку снимков".to_string())?;
+    fs::create_dir_all(parent).map_err(|error| format!("Не удалось создать папку снимков: {error}"))?;
+    {
+        let player = lock(&state.player)?;
+        if let Err(error) = player.take_snapshot(&path) {
+            backend::write_log(&state.app_dir, &format!("Snapshot: capture failed for {url}: {error}"));
+            return read_last_frame(&path);
+        }
+    }
+    match read_last_frame(&path) {
+        Ok(Some(data)) => {
+            backend::write_log(&state.app_dir, &format!("Snapshot: saved last frame for {url}"));
+            Ok(Some(data))
+        }
+        Ok(None) => {
+            backend::write_log(&state.app_dir, &format!("Snapshot: VLC returned success but no image was found for {url}"));
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[tauri::command]
+fn get_last_frame(url: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    read_last_frame(&last_frame_path(&state.app_dir, &url))
 }
 
 #[tauri::command]
@@ -894,6 +947,8 @@ fn main() {
             refresh_all,
             play_stream,
             stop_stream,
+            capture_last_frame,
+            get_last_frame,
             log_playback_timing,
             toggle_pause,
             set_volume,
