@@ -779,8 +779,6 @@ fn initialize_app_state() -> Result<AppState, String> {
     backend::save_channels(&app_dir, &channels)?;
     let player = VlcPlayer::uninitialized();
     let mut system = System::new_all();
-    system.refresh_cpu_usage();
-    system.refresh_memory();
     backend::write_log(&app_dir, &format!("Diagnostics: monitoring enabled; app_pid={} os={} arch={}", std::process::id(), std::env::consts::OS, std::env::consts::ARCH));
     backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
     Ok(AppState {
@@ -838,7 +836,7 @@ fn main() {
             }
             let monitor_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(1));
+                let mut interval = tokio::time::interval(Duration::from_secs(2));
                 loop {
                     interval.tick().await;
                     let state = monitor_app.state::<AppState>();
