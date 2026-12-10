@@ -655,6 +655,19 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
     clearTimeout(controlsTimer);
     controlsTimer = 0;
   }
+  if (activeUrl) {
+    try {
+      const captured = await invoke("capture_last_frame");
+      if (captured) await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:captured});
+    } catch {}
+  }
+  if (requestId !== playbackRequestId) return;
+  try {
+    const previousFrame = await invoke("get_last_frame", {url});
+    await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:previousFrame || ""});
+  } catch {
+    await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:""}).catch(() => {});
+  }
   playbackReady = false;
   activeUrl = url;
   document.body.classList.remove("controls-hidden");
@@ -704,6 +717,7 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
           invoke("set_video_visible", {visible:!modalOpen}).catch(() => {});
           window.__TAURI__.event.emit("player-overlay-pause-state", {paused:false}).catch(() => {});
           hideVideoMessage();
+          if (quality !== "audio_only") window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:""}).catch(() => {});
           queueVideoBounds();
         } else if (Date.now() - startedAt > 45000) {
           if (!firstFrameLogged) {
@@ -738,6 +752,12 @@ async function clearPlayback(expectedRequestId = null) {
   if (playbackTimer) {
     clearInterval(playbackTimer);
     playbackTimer = 0;
+  }
+  if (activeUrl) {
+    try {
+      const captured = await invoke("capture_last_frame");
+      if (captured) await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:captured});
+    } catch {}
   }
   try {
     await invoke("stop_stream");
