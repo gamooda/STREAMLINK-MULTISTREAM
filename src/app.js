@@ -931,6 +931,9 @@ listen("player-overlay-go-live", async () => {
       if (state.error) {
         clearInterval(playbackTimer);
         playbackTimer = 0;
+        playbackReady = true;
+        renderLiveTimers();
+        window.__TAURI__.event.emit("player-overlay-live-status", {state:"error"}).catch(() => {});
         setVideoMessage("Ошибка перехода к LIVE", state.error);
       } else if (state.playing && (state.hasVideo || state.hasTime)) {
         clearInterval(playbackTimer);
