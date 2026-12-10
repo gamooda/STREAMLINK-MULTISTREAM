@@ -64,11 +64,13 @@ function setFullscreen(fullscreen) {
   $("overlay-fullscreen").setAttribute("aria-label", fullscreen ? "Выйти из полного экрана" : "Полный экран");
 }
 function showControls() {
+  const root = $("overlay-root");
+  if (root.classList.contains("loading")) return;
   if (leaveTimer) {
     clearTimeout(leaveTimer);
     leaveTimer = 0;
   }
-  $("overlay-root").classList.add("hover-active");
+  root.classList.add("hover-active");
 }
 function hideControls() {
   if (leaveTimer) clearTimeout(leaveTimer);
@@ -237,8 +239,16 @@ listen("player-overlay-hide-notification", hideOverlayNotification);
 listen("stream-notification", event => showOverlayNotification(event.payload));
 listen("player-overlay-loading", event => {
   const payload = event.payload || {};
-  $("overlay-loader").classList.toggle("visible", !!payload.visible);
-  if (payload.message) $("overlay-loader-text").textContent = payload.message;
+  const root = $("overlay-root");
+  root.classList.toggle("loading", !!payload.visible);
+  if (payload.visible) {
+    root.classList.remove("hover-active");
+    if (leaveTimer) {
+      clearTimeout(leaveTimer);
+      leaveTimer = 0;
+    }
+    closeQualityMenu();
+  }
 });
 listen("player-overlay-info", event => updateInfo(event.payload));
 listen("player-overlay-pause-state", event => setPaused(!!event.payload.paused));
@@ -274,7 +284,6 @@ const snapshotListenerReady = listen("player-overlay-snapshot", async event => {
   if (!url) {
     layer.classList.remove("visible");
     image.removeAttribute("src");
-    $("overlay-loader").classList.remove("visible");
     return;
   }
   try {
