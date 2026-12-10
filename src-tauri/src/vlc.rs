@@ -22,6 +22,7 @@ type GetState = unsafe extern "C" fn(Player) -> i32;
 type SetPause = unsafe extern "C" fn(Player, i32);
 type GetMedia = unsafe extern "C" fn(Player) -> Media;
 type GetMediaStats = unsafe extern "C" fn(Media, *mut VlcMediaStats) -> i32;
+type TakeSnapshot = unsafe extern "C" fn(Player, u32, *const c_char, u32, u32) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -62,6 +63,7 @@ struct Functions {
     set_pause: SetPause,
     get_media: GetMedia,
     get_media_stats: GetMediaStats,
+    take_snapshot: TakeSnapshot,
 }
 
 #[derive(serde::Serialize)]
@@ -158,6 +160,7 @@ impl VlcPlayer {
                 set_pause: symbol(&library, b"libvlc_media_player_set_pause\0")?,
                 get_media: symbol(&library, b"libvlc_media_player_get_media\0")?,
                 get_media_stats: symbol(&library, b"libvlc_media_get_stats\0")?,
+                take_snapshot: symbol(&library, b"libvlc_video_take_snapshot\0")?,
             }
         };
 
@@ -247,6 +250,20 @@ impl VlcPlayer {
             }
         }
         self.paused = false;
+        Ok(())
+    }
+
+    pub fn take_snapshot(&self, path: &Path) -> Result<(), String> {
+        let functions = self.functions.ok_or_else(|| self.error.clone().unwrap_or_else(|| "VLC не инициализирован".to_string()))?;
+        if self.player.is_null() {
+            return Err("VLC player не создан".to_string());
+        }
+        let path = path.to_str().ok_or_else(|| "Путь к снимку содержит неподдерживаемые символы".to_string())?;
+        let path = CString::new(path).map_err(|_| "Путь к снимку содержит недопустимый символ".to_string())?;
+        let result = unsafe { (functions.take_snapshot)(self.player, 0, path.as_ptr(), 0, 0) };
+        if result != 0 {
+            return Err(format!("VLC не смог сохранить последний кадр: код {result}"));
+        }
         Ok(())
     }
 
