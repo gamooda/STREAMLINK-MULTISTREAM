@@ -237,17 +237,22 @@ $("overlay-notification-close").addEventListener("click", event => {
 });
 listen("player-overlay-hide-notification", hideOverlayNotification);
 listen("stream-notification", event => showOverlayNotification(event.payload));
-listen("player-overlay-loading", event => {
+const loadingListenerReady = listen("player-overlay-loading", event => {
   const payload = event.payload || {};
   const root = $("overlay-root");
   root.classList.toggle("loading", !!payload.visible);
   if (payload.visible) {
+    $("overlay-loading-title").textContent = payload.message || "Подключение к потоку…";
+    $("overlay-loading-detail").textContent = payload.detail || "";
+    $("overlay-loading-detail").style.display = payload.detail ? "block" : "none";
     root.classList.remove("hover-active");
     if (leaveTimer) {
       clearTimeout(leaveTimer);
       leaveTimer = 0;
     }
     closeQualityMenu();
+  } else {
+    root.classList.remove("hover-active");
   }
 });
 listen("player-overlay-info", event => updateInfo(event.payload));
@@ -280,10 +285,9 @@ const snapshotListenerReady = listen("player-overlay-snapshot", async event => {
   const requestId = ++snapshotRequestId;
   const url = event.payload?.url || "";
   const layer = $("overlay-snapshot");
-  const image = $("overlay-snapshot-image");
   if (!url) {
     layer.classList.remove("visible");
-    image.removeAttribute("src");
+    layer.style.backgroundImage = "";
     return;
   }
   try {
@@ -291,20 +295,28 @@ const snapshotListenerReady = listen("player-overlay-snapshot", async event => {
     if (requestId !== snapshotRequestId) return;
     if (!dataUrl) {
       layer.classList.remove("visible");
-      image.removeAttribute("src");
+      layer.style.backgroundImage = "";
       return;
     }
-    image.onload = () => {
-      if (requestId === snapshotRequestId) layer.classList.add("visible");
+    const preview = new Image();
+    preview.onload = () => {
+      if (requestId !== snapshotRequestId) return;
+      layer.style.backgroundImage = 'url("' + dataUrl + '")';
+      layer.classList.add("visible");
     };
-    image.onerror = () => {
-      if (requestId === snapshotRequestId) layer.classList.remove("visible");
+    preview.onerror = () => {
+      if (requestId === snapshotRequestId) {
+        layer.classList.remove("visible");
+        layer.style.backgroundImage = "";
+      }
     };
-    image.src = dataUrl;
-    if (image.complete && image.naturalWidth > 0) layer.classList.add("visible");
+    preview.src = dataUrl;
   } catch {
-    if (requestId === snapshotRequestId) layer.classList.remove("visible");
+    if (requestId === snapshotRequestId) {
+      layer.classList.remove("visible");
+      layer.style.backgroundImage = "";
+    }
   }
 });
 
-snapshotListenerReady.then(() => emit("player-overlay-ready")).catch(() => {});
+Promise.all([snapshotListenerReady, loadingListenerReady]).then(() => emit("player-overlay-ready")).catch(() => {});

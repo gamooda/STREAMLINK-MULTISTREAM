@@ -9,7 +9,14 @@
 </head>
 <body>
 <div id="overlay-root" class="overlay-root">
-  <div id="overlay-snapshot" class="overlay-snapshot"><img id="overlay-snapshot-image" alt=""></div>
+  <div id="overlay-snapshot" class="overlay-snapshot"></div>
+  <div id="overlay-loading" class="overlay-loading" role="status" aria-live="polite">
+    <div class="overlay-loading-icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4L4 9"/><path d="M4 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4L20 15"/><path d="M20 20v-5h-5"/></svg>
+    </div>
+    <div id="overlay-loading-title">Подключение к потоку…</div>
+    <div id="overlay-loading-detail"></div>
+  </div>
   <div id="overlay-notification" class="overlay-notification" role="status" aria-live="polite">
     <div class="overlay-notification-copy">
       <span class="overlay-notification-kicker">НОВЫЙ ЭФИР</span>

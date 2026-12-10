@@ -646,8 +646,8 @@ function hideVideoMessage() {
   $("video-state").style.display = "none";
 }
 
-function setPlayerLoading(visible, message = "") {
-  return window.__TAURI__.event.emit("player-overlay-loading", {visible, message});
+function setPlayerLoading(visible, message = "", detail = "") {
+  return window.__TAURI__.event.emit("player-overlay-loading", {visible, message, detail});
 }
 
 function applyInternetStatus(known, online) {
@@ -733,7 +733,7 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
   playbackReady = false;
   activeUrl = url;
   if (!internetOnline) networkRecoveryUrl = url;
-  await setPlayerLoading(true, "Подключение к потоку…").catch(() => {});
+  await setPlayerLoading(true, "Подключение к потоку…", meta.name + " · " + quality).catch(() => {});
   await window.__TAURI__.event.emit("player-overlay-snapshot", {url}).catch(() => {});
   document.body.classList.remove("controls-hidden");
   for (const [key, item] of channelCards) {
@@ -1304,7 +1304,7 @@ listen("player-overlay-go-live", async () => {
   playbackReady = false;
   renderLiveTimers();
   setVideoMessage("Переход к LIVE…", channelName(activeUrl));
-  setPlayerLoading(true, "Переход к LIVE…");
+  setPlayerLoading(true, "Переход к LIVE…", channelName(activeUrl));
   window.__TAURI__.event.emit("player-overlay-live-status", {state:"loading"}).catch(() => {});
   try {
     await invoke("go_live");
