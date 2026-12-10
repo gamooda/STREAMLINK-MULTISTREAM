@@ -700,14 +700,14 @@ async function updateSystemStats() {
   systemStatsRefreshing = true;
   try {
     const stats = await invoke("get_system_stats");
-    const used = Number(stats.ramUsedMb || 0) / 1024;
-    const total = Number(stats.ramTotalMb || 0) / 1024;
-    const cpu = Number(stats.cpuPercent || 0);
+    const cpu = Number(stats.appCpuPercent || 0);
+    const ram = Number(stats.appRamMb || 0);
     const item = $("system-stats");
-    item.textContent = "CPU " + Math.round(cpu) + "% · RAM " + used.toFixed(1) + "/" + total.toFixed(1) + " GB";
+    item.textContent = "APP " + cpu.toFixed(1) + "% CPU · " + ram + " MB RAM";
     item.title = [
-      "ПК: CPU " + cpu.toFixed(1) + "% · RAM " + used.toFixed(2) + "/" + total.toFixed(2) + " GB",
-      "Приложение: CPU " + Number(stats.appCpuPercent || 0).toFixed(1) + "% · RAM " + Number(stats.appRamMb || 0) + " MB",
+      "Всё приложение (EXE + WebView2 + Streamlink): CPU " + cpu.toFixed(1) + "% · RAM " + ram + " MB · процессов " + Number(stats.processCount || 0),
+      "Основной EXE + VLC: CPU " + Number(stats.mainProcessCpuPercent || 0).toFixed(1) + "% · RAM " + Number(stats.mainProcessRamMb || 0) + " MB",
+      "WebView2: " + Number(stats.webview2ProcessCount || 0) + " процессов · CPU " + Number(stats.webview2CpuPercent || 0).toFixed(1) + "% · RAM " + Number(stats.webview2RamMb || 0) + " MB",
       "Streamlink: " + (stats.streamlinkRunning ? "запущен" : "не запущен") + " · CPU " + Number(stats.streamlinkCpuPercent || 0).toFixed(1) + "% · RAM " + Number(stats.streamlinkRamMb || 0) + " MB",
       "Лог: папка logs рядом с EXE"
     ].join("\n");

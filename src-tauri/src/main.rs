@@ -7,7 +7,7 @@ mod vlc;
 use backend::{ChannelEntry, ChannelMeta};
 use reqwest::Client;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -66,14 +66,17 @@ struct StartupInfo {
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SystemStats {
-    cpu_percent: f32,
-    ram_used_mb: u64,
-    ram_total_mb: u64,
     app_cpu_percent: f32,
     app_ram_mb: u64,
+    main_process_cpu_percent: f32,
+    main_process_ram_mb: u64,
+    webview2_cpu_percent: f32,
+    webview2_ram_mb: u64,
+    webview2_process_count: usize,
     streamlink_cpu_percent: f32,
     streamlink_ram_mb: u64,
     cpu_cores: usize,
+    process_count: usize,
     streamlink_running: bool,
 }
 
@@ -427,39 +430,98 @@ fn get_system_stats(state: State<'_, AppState>) -> Result<SystemStats, String> {
 fn collect_system_stats(state: &AppState) -> Result<(), String> {
     let streamlink_pid = lock(&state.streamlink)?.as_ref().and_then(|child| child.id()).map(Pid::from_u32);
     let app_pid = Pid::from_u32(std::process::id());
-    let mut pids = vec![app_pid];
-    if let Some(pid) = streamlink_pid {
-        pids.push(pid);
-    }
 
-    let (stats, streamlink_running) = {
+    let (stats, process_details) = {
         let mut system = lock(&state.system)?;
-        system.refresh_cpu_usage();
-        system.refresh_memory();
         system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pids),
-            false,
+            ProcessesToUpdate::All,
+            true,
             ProcessRefreshKind::nothing().with_cpu().with_memory(),
         );
+
         let cores = system.cpus().len().max(1);
-        let app_process = system.process(app_pid);
+        let processes = system.processes();
+        let mut application_pids = HashSet::new();
+        application_pids.insert(app_pid);
+        if let Some(pid) = streamlink_pid {
+            application_pids.insert(pid);
+        }
+
+        loop {
+            let additions = processes.iter()
+                .filter_map(|(pid, process)| {
+                    if application_pids.contains(pid) {
+                        return None;
+                    }
+                    process.parent()
+                        .filter(|parent| application_pids.contains(parent))
+                        .map(|_| *pid)
+                })
+                .collect::<Vec<_>>();
+            if additions.is_empty() {
+                break;
+            }
+            let previous_count = application_pids.len();
+            application_pids.extend(additions);
+            if application_pids.len() == previous_count {
+                break;
+            }
+        }
+
+        let main_process = system.process(app_pid);
         let streamlink_process = streamlink_pid.and_then(|pid| system.process(pid));
-        let app_cpu = app_process.map(|process| process.cpu_usage() / cores as f32).unwrap_or(0.0);
-        let app_memory = app_process.map(|process| process.memory() / 1024 / 1024).unwrap_or(0);
+        let main_cpu = main_process.map(|process| process.cpu_usage() / cores as f32).unwrap_or(0.0);
+        let main_memory = main_process.map(|process| process.memory() / 1024 / 1024).unwrap_or(0);
         let streamlink_cpu = streamlink_process.map(|process| process.cpu_usage() / cores as f32).unwrap_or(0.0);
         let streamlink_memory = streamlink_process.map(|process| process.memory() / 1024 / 1024).unwrap_or(0);
+
+        let mut app_cpu_total = 0.0;
+        let mut app_memory_total = 0u64;
+        let mut webview_cpu_total = 0.0;
+        let mut webview_memory_total = 0u64;
+        let mut webview_count = 0usize;
+        let mut details = Vec::new();
+
+        for pid in &application_pids {
+            let Some(process) = system.process(*pid) else {
+                continue;
+            };
+            let cpu = process.cpu_usage();
+            let memory = process.memory();
+            app_cpu_total += cpu;
+            app_memory_total += memory;
+            if process.name().to_string_lossy().eq_ignore_ascii_case("msedgewebview2.exe") {
+                webview_cpu_total += cpu;
+                webview_memory_total += memory;
+                webview_count += 1;
+            }
+            let parent = process.parent().map(|value| value.to_string()).unwrap_or_else(|| "none".to_string());
+            details.push(format!(
+                "pid={} parent={} name={} cpu={:.1}% ram={}MB",
+                pid,
+                parent,
+                process.name().to_string_lossy(),
+                cpu / cores as f32,
+                memory / 1024 / 1024
+            ));
+        }
+        details.sort();
+
         let stats = SystemStats {
-            cpu_percent: system.global_cpu_usage(),
-            ram_used_mb: system.used_memory() / 1024 / 1024,
-            ram_total_mb: system.total_memory() / 1024 / 1024,
-            app_cpu_percent: app_cpu,
-            app_ram_mb: app_memory,
+            app_cpu_percent: app_cpu_total / cores as f32,
+            app_ram_mb: app_memory_total / 1024 / 1024,
+            main_process_cpu_percent: main_cpu,
+            main_process_ram_mb: main_memory,
+            webview2_cpu_percent: webview_cpu_total / cores as f32,
+            webview2_ram_mb: webview_memory_total / 1024 / 1024,
+            webview2_process_count: webview_count,
             streamlink_cpu_percent: streamlink_cpu,
             streamlink_ram_mb: streamlink_memory,
             cpu_cores: cores,
+            process_count: application_pids.len(),
             streamlink_running: streamlink_process.is_some(),
         };
-        (stats, streamlink_process.is_some())
+        (stats, details)
     };
 
     *lock(&state.system_stats)? = stats.clone();
@@ -483,13 +545,16 @@ fn collect_system_stats(state: &AppState) -> Result<(), String> {
             format!("{platform}/{}", backend::channel_name(url))
         }).unwrap_or_else(|| "none".to_string());
         backend::write_log(&state.app_dir, &format!(
-            "DIAGNOSTICS system_cpu={:.1}% system_ram={}/{}MB app_cpu={:.1}% app_ram={}MB streamlink_running={} streamlink_cpu={:.1}% streamlink_ram={}MB cores={} channel={} quality={} vlc_state={} vlc_time_ms={} video={}x{} playing={} paused={} has_time={} error={}",
-            stats.cpu_percent,
-            stats.ram_used_mb,
-            stats.ram_total_mb,
+            "DIAGNOSTICS app_cpu={:.1}% app_ram={}MB processes={} main_cpu={:.1}% main_ram={}MB webview2_processes={} webview2_cpu={:.1}% webview2_ram={}MB streamlink_running={} streamlink_cpu={:.1}% streamlink_ram={}MB cores={} channel={} quality={} vlc_state={} vlc_time_ms={} video={}x{} playing={} paused={} has_time={} error={}",
             stats.app_cpu_percent,
             stats.app_ram_mb,
-            streamlink_running,
+            stats.process_count,
+            stats.main_process_cpu_percent,
+            stats.main_process_ram_mb,
+            stats.webview2_process_count,
+            stats.webview2_cpu_percent,
+            stats.webview2_ram_mb,
+            stats.streamlink_running,
             stats.streamlink_cpu_percent,
             stats.streamlink_ram_mb,
             stats.cpu_cores,
@@ -504,6 +569,9 @@ fn collect_system_stats(state: &AppState) -> Result<(), String> {
             playback.has_time,
             playback.error.as_deref().unwrap_or("none")
         ));
+        for detail in process_details {
+            backend::write_log(&state.app_dir, &format!("APP_PROCESS {detail}"));
+        }
     }
     Ok(())
 }
