@@ -385,8 +385,7 @@ async fn refresh_kick(client: &Client, app_dir: &Path, meta: &mut ChannelMeta) {
             meta.status_known = true;
             meta.is_live = live_flag.unwrap_or_else(|| livestream.is_object() && !livestream.is_null());
             meta.title = value_string(livestream, &["session_title", "title"]).unwrap_or_default();
-            meta.live_started_at = value_string(livestream, &["started_at", "start_time", "created_at"])
-                .map(|value| normalize_kick_timestamp(&value));
+            meta.live_started_at = value_timestamp(livestream, &["started_at", "start_time", "created_at"]);
             meta.viewer_count = value_u64(livestream, &["viewer_count", "viewersCount", "viewerCount", "viewers"]);
             meta.category = livestream.pointer("/categories/0/name")
                 .and_then(Value::as_str)
@@ -710,6 +709,22 @@ fn normalize_kick_timestamp(raw: &str) -> String {
         }
     }
     value
+}
+
+fn value_timestamp(value: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        let Some(candidate) = value.get(*key) else { continue; };
+        if let Some(text) = candidate.as_str() {
+            return Some(normalize_kick_timestamp(text));
+        }
+        if let Some(number) = candidate.as_u64() {
+            return Some(number.to_string());
+        }
+        if let Some(number) = candidate.as_i64() {
+            if number >= 0 { return Some(number.to_string()); }
+        }
+    }
+    None
 }
 
 fn value_u64(value: &Value, keys: &[&str]) -> Option<u64> {
