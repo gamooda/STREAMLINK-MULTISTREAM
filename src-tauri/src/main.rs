@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::process::Child;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State};
 use tauri::webview::WebviewWindow;
 use video_host::VideoHost;
 use vlc::{PlaybackState, VlcPlayer};
@@ -49,6 +49,13 @@ struct AppState {
     global_quality: Mutex<String>,
     system: Mutex<System>,
     system_stats: Mutex<SystemStats>,
+    networks: Mutex<Networks>,
+    last_network_sample: Mutex<Instant>,
+    network_session_download_bytes: AtomicU64,
+    network_session_upload_bytes: AtomicU64,
+    internet_known: AtomicBool,
+    internet_online: AtomicBool,
+    internet_latency_ms: AtomicU64,
     last_diagnostic_log: Mutex<Instant>,
 }
 
@@ -81,6 +88,13 @@ struct SystemStats {
     cpu_cores: usize,
     process_count: usize,
     streamlink_running: bool,
+    internet_known: bool,
+    internet_online: bool,
+    internet_latency_ms: u64,
+    network_download_bytes_sec: u64,
+    network_upload_bytes_sec: u64,
+    network_session_download_mb: u64,
+    network_session_upload_mb: u64,
 }
 
 const NASRAL: [NasralStreamer; 16] = [
@@ -532,7 +546,46 @@ fn get_system_stats(state: State<'_, AppState>) -> Result<SystemStats, String> {
     Ok(lock(&state.system_stats)?.clone())
 }
 
+async fn probe_connectivity(client: &Client, url: &str) -> Option<u64> {
+    let started = Instant::now();
+    let response = client.get(url).timeout(Duration::from_secs(2)).send().await.ok()?;
+    if response.status().is_success() {
+        Some(started.elapsed().as_millis().max(1) as u64)
+    } else {
+        None
+    }
+}
+
+async fn check_internet(client: &Client) -> (bool, u64) {
+    let (google, cloudflare, github) = tokio::join!(
+        probe_connectivity(client, "https://www.google.com/generate_204"),
+        probe_connectivity(client, "https://www.cloudflare.com/cdn-cgi/trace"),
+        probe_connectivity(client, "https://api.github.com/")
+    );
+    match [google, cloudflare, github].into_iter().flatten().min() {
+        Some(latency) => (true, latency),
+        None => (false, 0),
+    }
+}
+
 fn collect_system_stats(state: &AppState) -> Result<(), String> {
+    let (download_delta, upload_delta) = {
+        let mut networks = lock(&state.networks)?;
+        networks.refresh(true);
+        networks.iter().fold((0u64, 0u64), |(download, upload), (_, data)| {
+            (download.saturating_add(data.received()), upload.saturating_add(data.transmitted()))
+        })
+    };
+    state.network_session_download_bytes.fetch_add(download_delta, Ordering::AcqRel);
+    state.network_session_upload_bytes.fetch_add(upload_delta, Ordering::AcqRel);
+    let network_elapsed = {
+        let mut previous = lock(&state.last_network_sample)?;
+        let elapsed = previous.elapsed().as_secs_f64().max(0.001);
+        *previous = Instant::now();
+        elapsed
+    };
+    let download_rate = (download_delta as f64 / network_elapsed) as u64;
+    let upload_rate = (upload_delta as f64 / network_elapsed) as u64;
     let streamlink_pid = lock(&state.streamlink)?.as_ref().and_then(|child| child.id()).map(Pid::from_u32);
     let app_pid = Pid::from_u32(std::process::id());
 
@@ -625,6 +678,13 @@ fn collect_system_stats(state: &AppState) -> Result<(), String> {
             cpu_cores: cores,
             process_count: application_pids.len(),
             streamlink_running: streamlink_process.is_some(),
+            internet_known: state.internet_known.load(Ordering::Acquire),
+            internet_online: state.internet_online.load(Ordering::Acquire),
+            internet_latency_ms: state.internet_latency_ms.load(Ordering::Acquire),
+            network_download_bytes_sec: download_rate,
+            network_upload_bytes_sec: upload_rate,
+            network_session_download_mb: state.network_session_download_bytes.load(Ordering::Acquire) / 1024 / 1024,
+            network_session_upload_mb: state.network_session_upload_bytes.load(Ordering::Acquire) / 1024 / 1024,
         };
         (stats, details)
     };
@@ -889,7 +949,8 @@ fn initialize_app_state() -> Result<AppState, String> {
     }
     backend::save_channels(&app_dir, &channels)?;
     let player = VlcPlayer::uninitialized();
-    let mut system = System::new_all();
+    let system = System::new_all();
+    let networks = Networks::new_with_refreshed_list();
     backend::write_log(&app_dir, &format!("Diagnostics: monitoring enabled; app_pid={} os={} arch={}", std::process::id(), std::env::consts::OS, std::env::consts::ARCH));
     backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
     Ok(AppState {
@@ -907,6 +968,13 @@ fn initialize_app_state() -> Result<AppState, String> {
         global_quality: Mutex::new(global_quality),
         system: Mutex::new(system),
         system_stats: Mutex::new(SystemStats::default()),
+        networks: Mutex::new(networks),
+        last_network_sample: Mutex::new(Instant::now()),
+        network_session_download_bytes: AtomicU64::new(0),
+        network_session_upload_bytes: AtomicU64::new(0),
+        internet_known: AtomicBool::new(false),
+        internet_online: AtomicBool::new(false),
+        internet_latency_ms: AtomicU64::new(0),
         last_diagnostic_log: Mutex::new(Instant::now()),
     })
 }
@@ -948,11 +1016,27 @@ fn main() {
             let monitor_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(2));
+                let mut last_connectivity_check: Option<Instant> = None;
                 loop {
                     interval.tick().await;
                     let state = monitor_app.state::<AppState>();
                     if let Err(error) = collect_system_stats(&state) {
                         startup_log(&format!("Diagnostics collection failed: {error}"));
+                    }
+                    if last_connectivity_check.map(|last| last.elapsed() >= Duration::from_secs(4)).unwrap_or(true) {
+                        last_connectivity_check = Some(Instant::now());
+                        let (online, latency) = check_internet(&state.client).await;
+                        let was_known = state.internet_known.swap(true, Ordering::AcqRel);
+                        let was_online = state.internet_online.swap(online, Ordering::AcqRel);
+                        state.internet_latency_ms.store(latency, Ordering::Release);
+                        if !was_known || was_online != online {
+                            let _ = monitor_app.emit("internet-status", serde_json::json!({
+                                "known": true,
+                                "online": online,
+                                "latencyMs": latency
+                            }));
+                            startup_log(if online { "Internet connection is available" } else { "Internet connection was lost" });
+                        }
                     }
                 }
             });

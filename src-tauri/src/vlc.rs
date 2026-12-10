@@ -166,6 +166,7 @@ impl VlcPlayer {
 
         let arguments = [
             CString::new("--no-video-title-show").unwrap(),
+            CString::new("--no-osd").unwrap(),
             CString::new("--quiet").unwrap(),
             CString::new("--network-caching=1000").unwrap(),
         ];

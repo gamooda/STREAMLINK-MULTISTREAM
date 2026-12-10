@@ -233,6 +233,11 @@ $("overlay-notification-close").addEventListener("click", event => {
   hideOverlayNotification();
 });
 listen("stream-notification", event => showOverlayNotification(event.payload));
+listen("player-overlay-loading", event => {
+  const payload = event.payload || {};
+  $("overlay-loader").classList.toggle("visible", !!payload.visible);
+  if (payload.message) $("overlay-loader-text").textContent = payload.message;
+});
 listen("player-overlay-info", event => updateInfo(event.payload));
 listen("player-overlay-pause-state", event => setPaused(!!event.payload.paused));
 listen("player-overlay-fullscreen-state", event => setFullscreen(!!event.payload.fullscreen));

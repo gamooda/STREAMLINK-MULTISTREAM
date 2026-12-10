@@ -188,11 +188,49 @@ body { background: transparent !important; }
   opacity: 1;
 }
 .overlay-snapshot img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   filter: blur(22px) brightness(.42) saturate(.85);
-  transform: scale(1.08);
+  transform: none;
+}
+.overlay-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  color: #fff;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .18s ease, visibility .18s ease;
+}
+.overlay-loader.visible {
+  opacity: 1;
+  visibility: visible;
+}
+.overlay-loader-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid rgba(255,255,255,.2);
+  border-top-color: #b28aff;
+  border-radius: 50%;
+  animation: overlayLoaderSpin .8s linear infinite;
+}
+#overlay-loader-text {
+  max-width: calc(100% - 40px);
+  color: rgba(255,255,255,.9);
+  font-size: 12px;
+  text-align: center;
+  text-shadow: 0 1px 5px #000;
+}
+@keyframes overlayLoaderSpin {
+  to { transform: rotate(360deg); }
 }
 .overlay-top,
 .overlay-controls {
