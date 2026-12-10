@@ -139,9 +139,10 @@ function formatLiveDuration(startedAt, key) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const rest = seconds % 60;
-  return hours > 0
+  const value = hours > 0
     ? `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(rest).padStart(2,"0")}`
     : `${String(minutes).padStart(2,"0")}:${String(rest).padStart(2,"0")}`;
+  return startedAt ? value : "~" + value;
 }
 
 function renderLiveTimers() {
@@ -159,6 +160,11 @@ function channelName(url) {
 
 function setMeta(meta) {
   if (!meta || !meta.url) return;
+  if (!meta.isLive) liveObservedAt.delete(meta.url);
+  else if (!liveObservedAt.has(meta.url) && meta.liveStartedAt) {
+    const started = Date.parse(meta.liveStartedAt);
+    if (Number.isFinite(started)) liveObservedAt.set(meta.url, started);
+  }
   metadata.set(meta.url, meta);
   updateChannelCard(meta.url);
   updateNasralCardByUrl(meta.url);
