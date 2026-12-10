@@ -543,7 +543,11 @@ fn get_playback_state(state: State<'_, AppState>) -> Result<PlaybackState, Strin
 
 #[tauri::command]
 fn get_system_stats(state: State<'_, AppState>) -> Result<SystemStats, String> {
-    Ok(lock(&state.system_stats)?.clone())
+    let mut stats = lock(&state.system_stats)?.clone();
+    stats.internet_known = state.internet_known.load(Ordering::Acquire);
+    stats.internet_online = state.internet_online.load(Ordering::Acquire);
+    stats.internet_latency_ms = state.internet_latency_ms.load(Ordering::Acquire);
+    Ok(stats)
 }
 
 async fn probe_connectivity(client: &Client, url: &str) -> Option<u64> {
