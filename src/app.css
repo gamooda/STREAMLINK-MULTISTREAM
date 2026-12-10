@@ -1075,14 +1075,7 @@ body.fullscreen #main-area:hover #control-bar {
 #nasral-panel { max-height:0; padding-top:0; overflow:hidden; opacity:0; transform:translateY(-8px) scale(.985); transform-origin:top center; pointer-events:none; transition:max-height .42s cubic-bezier(.2,.8,.2,1),opacity .22s ease,transform .3s ease,padding .3s ease; }
 #nasral-panel > .streamer-card { flex:0 0 54px; min-height:54px; height:54px; }
 #event-section.expanded #nasral-panel { padding-top:5px; opacity:1; transform:translateY(0) scale(1); pointer-events:auto; }
-#event-section.reveal .streamer-card { animation:nasralCardReveal .28s cubic-bezier(.2,.8,.2,1) both; }
-#event-section.reveal .streamer-card:nth-child(2) { animation-delay:25ms; }
-#event-section.reveal .streamer-card:nth-child(3) { animation-delay:50ms; }
-#event-section.reveal .streamer-card:nth-child(4) { animation-delay:75ms; }
-#event-section.reveal .streamer-card:nth-child(5) { animation-delay:100ms; }
-#event-section.reveal .streamer-card:nth-child(6) { animation-delay:125ms; }
-#event-section.reveal .streamer-card:nth-child(7) { animation-delay:150ms; }
-#event-section.reveal .streamer-card:nth-child(8) { animation-delay:175ms; }
+#event-section.reveal .streamer-card { animation:nasralCardReveal .3s cubic-bezier(.2,.8,.2,1) both; animation-delay:calc(var(--nasral-index, 0) * 35ms); }
 @keyframes nasralCardReveal { from { opacity:0; transform:translateY(-7px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
 .streamer-viewers { min-height:10px; color:#9393a0; font-size:9px; line-height:10px; font-variant-numeric:tabular-nums; }
 .streamer-card.live .streamer-viewers { color:#8fca9d; }
