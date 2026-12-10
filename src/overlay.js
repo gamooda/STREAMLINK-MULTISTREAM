@@ -11,10 +11,6 @@ let pauseFadeTimer = 0;
 let currentChatUrl = "";
 let overlayNotificationTimer = 0;
 let overlayNotificationUrl = "";
-let volumeAnimationFrame = 0;
-let volumeCommitTimer = 0;
-let volumeCommitAt = 0;
-let volumePointerId = null;
 const playerIcons = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M7 4.8a1 1 0 0 1 1.5-.86l11 7.2a1 1 0 0 1 0 1.72l-11 7.2A1 1 0 0 1 7 19.2z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M6 5.5A1.5 1.5 0 0 1 7.5 4h2A1.5 1.5 0 0 1 11 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2A1.5 1.5 0 0 1 6 18.5zM14 5.5A1.5 1.5 0 0 1 15.5 4h2A1.5 1.5 0 0 1 19 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
@@ -41,46 +37,9 @@ function updateVolume(value) {
   $("overlay-volume-value").textContent = currentVolume + "%";
   setVolumeIcon(currentVolume);
 }
-function scheduleVolumeCommit() {
-  if (volumeCommitTimer) return;
-  const delay = Math.max(0, 55 - (Date.now() - volumeCommitAt));
-  volumeCommitTimer = setTimeout(() => {
-    volumeCommitTimer = 0;
-    volumeCommitAt = Date.now();
-    invoke("set_volume", {value:currentVolume}).catch(() => {});
-  }, delay);
-}
-function applyVolume(value) {
+async function applyVolume(value) {
   updateVolume(value);
-  scheduleVolumeCommit();
-}
-function volumeValueFromPointer(event) {
-  const slider = $("overlay-volume");
-  const rect = slider.getBoundingClientRect();
-  const inset = 9;
-  const width = Math.max(1, rect.width - inset * 2);
-  return Math.max(0, Math.min(100, ((event.clientX - rect.left - inset) / width) * 100));
-}
-function animateVolumeTo(value, duration = 150) {
-  const slider = $("overlay-volume");
-  const target = Math.max(0, Math.min(100, Number(value) || 0));
-  if (volumeAnimationFrame) cancelAnimationFrame(volumeAnimationFrame);
-  const start = Number(slider.value) || 0;
-  const startedAt = performance.now();
-  const animate = now => {
-    const progress = duration <= 0 ? 1 : Math.min(1, (now - startedAt) / duration);
-    const eased = 1 - Math.pow(1 - progress, 3);
-    updateVolume(start + (target - start) * eased);
-    scheduleVolumeCommit();
-    if (progress < 1) {
-      volumeAnimationFrame = requestAnimationFrame(animate);
-    } else {
-      updateVolume(target);
-      scheduleVolumeCommit();
-      volumeAnimationFrame = 0;
-    }
-  };
-  volumeAnimationFrame = requestAnimationFrame(animate);
+  try { await invoke("set_volume", {value:currentVolume}); } catch {}
 }
 function setPaused(paused) {
   setPlayerIcon("overlay-play-icon", paused ? playerIcons.play : playerIcons.pause);
@@ -199,38 +158,11 @@ $("overlay-mute").addEventListener("click", async event => {
   await applyVolume(currentVolume > 0 ? 0 : lastVolume || 80);
   showControls();
 });
-$("overlay-volume").addEventListener("pointerdown", event => {
-  event.preventDefault();
-  event.stopPropagation();
-  volumePointerId = event.pointerId;
-  try { $("overlay-volume").setPointerCapture(event.pointerId); } catch {}
-  animateVolumeTo(volumeValueFromPointer(event), 180);
-  showControls();
-});
-$("overlay-volume").addEventListener("pointermove", event => {
-  if (volumePointerId !== event.pointerId) return;
-  event.preventDefault();
-  event.stopPropagation();
-  animateVolumeTo(volumeValueFromPointer(event), 85);
-  showControls();
-});
-$("overlay-volume").addEventListener("pointerup", event => {
-  if (volumePointerId !== event.pointerId) return;
-  event.preventDefault();
-  event.stopPropagation();
-  animateVolumeTo(volumeValueFromPointer(event), 110);
-  volumePointerId = null;
-  try { $("overlay-volume").releasePointerCapture(event.pointerId); } catch {}
-});
-$("overlay-volume").addEventListener("pointercancel", event => {
-  if (volumePointerId !== event.pointerId) return;
-  volumePointerId = null;
-  try { $("overlay-volume").releasePointerCapture(event.pointerId); } catch {}
-});
+$("overlay-volume").addEventListener("pointerdown", event => event.stopPropagation());
 $("overlay-volume").addEventListener("click", event => event.stopPropagation());
 $("overlay-volume").addEventListener("input", event => {
   event.stopPropagation();
-  if (!volumePointerId) applyVolume(Number(event.target.value));
+  applyVolume(Number(event.target.value));
   showControls();
 });
 $("overlay-quality").addEventListener("pointerdown", event => event.stopPropagation());
@@ -298,3 +230,15 @@ Promise.all([invoke("get_global_quality"), invoke("get_volume")]).then(([quality
 }).catch(() => {});
 document.addEventListener("contextmenu", event => event.preventDefault());
 emit("player-overlay-ready").catch(() => {});
+
+listen("player-overlay-snapshot", event => {
+  const dataUrl = event.payload?.dataUrl || "";
+  const layer = $("overlay-snapshot");
+  const image = $("overlay-snapshot-image");
+  if (!dataUrl) {
+    layer.classList.remove("visible");
+    return;
+  }
+  image.src = dataUrl;
+  layer.classList.add("visible");
+});
