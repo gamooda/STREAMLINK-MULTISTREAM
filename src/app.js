@@ -691,6 +691,7 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
     await invoke("stop_stream");
     logTiming("previous_stream_stopped");
     if (requestId !== playbackRequestId) return;
+    await updateVideoBounds();
     await invoke("play_stream", {url, quality, liveEdge:jumpToLive});
     logTiming("streamlink_vlc_started");
     if (requestId !== playbackRequestId) return;
@@ -958,7 +959,7 @@ async function updateVideoBounds() {
       y: position.y + bounds.y,
       width: bounds.width,
       height: bounds.height,
-      visible: playbackReady && !!activeUrl && !document.hidden && !modalOpen && bounds.width > 1 && bounds.height > 1
+      visible: !!activeUrl && !document.hidden && !modalOpen && bounds.width > 1 && bounds.height > 1
     });
   } catch {}
 }
