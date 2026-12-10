@@ -591,7 +591,8 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
       stage,
       elapsedMs: Math.max(0, Math.round(performance.now() - playbackStartedAt)),
       width: Number(state?.videoWidth) || 0,
-      height: Number(state?.videoHeight) || 0
+      height: Number(state?.videoHeight) || 0,
+      displayedFrames: Number(state?.displayedVideoFrames) || 0
     }).catch(() => {});
   };
   const meta = getMeta(url);
@@ -638,16 +639,16 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
         if (state.error) {
           if (!firstFrameLogged) {
             firstFrameLogged = true;
-            logTiming("playback_start_timeout", state);
+            logTiming("playback_error", state);
           }
           clearInterval(playbackTimer);
           playbackTimer = 0;
           await clearPlayback(requestId);
           setVideoMessage("Ошибка воспроизведения", state.error);
         } else if (state.playing && (quality === "audio_only" || state.hasVideo || state.hasTime)) {
-          if (!firstFrameLogged && (quality === "audio_only" || Number(state.displayedVideoFrames) > 0 || (!state.statsAvailable && state.hasVideo))) {
+          if (!firstFrameLogged) {
             firstFrameLogged = true;
-            logTiming(quality === "audio_only" ? "audio_playing" : "first_video_frame", state);
+            logTiming(quality === "audio_only" ? "audio_playing" : "video_ready", state);
           }
           clearInterval(playbackTimer);
           playbackTimer = 0;

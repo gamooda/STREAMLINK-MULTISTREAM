@@ -424,17 +424,18 @@ fn log_playback_timing(
     elapsed_ms: u64,
     width: u32,
     height: u32,
+    displayed_frames: u32,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     if !matches!(
         stage.as_str(),
-        "previous_stream_stopped" | "streamlink_vlc_started" | "first_video_frame" | "audio_playing" | "playback_start_timeout"
+        "previous_stream_stopped" | "streamlink_vlc_started" | "video_ready" | "audio_playing" | "playback_error" | "playback_start_timeout"
     ) {
         return Err("Неизвестный этап диагностики воспроизведения".to_string());
     }
     backend::write_log(
         &state.app_dir,
-        &format!("PLAYBACK_TIMING stage={stage} elapsed_ms={elapsed_ms} resolution={width}x{height}"),
+        &format!("PLAYBACK_TIMING stage={stage} elapsed_ms={elapsed_ms} resolution={width}x{height} displayed_frames={displayed_frames}"),
     );
     Ok(())
 }

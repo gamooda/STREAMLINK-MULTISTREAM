@@ -36,7 +36,7 @@ fn reserve_status_probe(url: &str) -> bool {
     if retries.contains_key(url) {
         return false;
     }
-    retries.insert(url.to_string(), now + Duration::from_secs(90));
+    retries.insert(url.to_string(), now + Duration::from_secs(60));
     true
 }
 
