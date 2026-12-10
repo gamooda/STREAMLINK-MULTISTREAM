@@ -421,35 +421,56 @@ fn read_last_frame(path: &PathBuf) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn capture_last_frame(state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn capture_last_frame(state: State<'_, AppState>) -> Result<bool, String> {
     let Some(url) = lock(&state.current_url)?.clone() else {
-        return Ok(None);
+        return Ok(false);
     };
     let path = last_frame_path(&state.app_dir, &url);
     let parent = path.parent().ok_or_else(|| "Не удалось определить папку снимков".to_string())?;
     fs::create_dir_all(parent).map_err(|error| format!("Не удалось создать папку снимков: {error}"))?;
+    let temporary = path.with_file_name(format!(
+        "{}.pending-{}.png",
+        path.file_stem().and_then(|value| value.to_str()).unwrap_or("frame"),
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&temporary);
     {
         let player = lock(&state.player)?;
         let playback = player.state(state.audio_only.load(Ordering::Acquire));
         if !playback.has_video || playback.displayed_video_frames <= 0 {
-            return read_last_frame(&path);
+            return Ok(path.is_file());
         }
-        if let Err(error) = player.take_snapshot(&path) {
-            backend::write_log(&state.app_dir, &format!("Snapshot: capture failed for {url}: {error}"));
-            return read_last_frame(&path);
+        if let Err(error) = player.take_snapshot(&temporary) {
+            backend::write_log(&state.app_dir, &format!("Snapshot: capture request failed for {url}: {error}"));
+            return Ok(path.is_file());
         }
     }
-    match read_last_frame(&path) {
-        Ok(Some(data)) => {
-            backend::write_log(&state.app_dir, &format!("Snapshot: saved last frame for {url}"));
-            Ok(Some(data))
+    let mut previous_size = 0u64;
+    let mut stable_reads = 0u8;
+    let mut ready = false;
+    for _ in 0..32 {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let size = fs::metadata(&temporary).map(|metadata| metadata.len()).unwrap_or(0);
+        if size > 128 && size == previous_size {
+            stable_reads = stable_reads.saturating_add(1);
+            if stable_reads >= 2 {
+                ready = true;
+                break;
+            }
+        } else {
+            stable_reads = 0;
         }
-        Ok(None) => {
-            backend::write_log(&state.app_dir, &format!("Snapshot: VLC returned success but no image was found for {url}"));
-            Ok(None)
-        }
-        Err(error) => Err(error),
+        previous_size = size;
     }
+    if !ready {
+        let _ = fs::remove_file(&temporary);
+        backend::write_log(&state.app_dir, &format!("Snapshot: timed out waiting for VLC image for {url}; keeping previous frame"));
+        return Ok(path.is_file());
+    }
+    fs::copy(&temporary, &path).map_err(|error| format!("Не удалось сохранить последний кадр: {error}"))?;
+    let _ = fs::remove_file(&temporary);
+    backend::write_log(&state.app_dir, &format!("Snapshot: saved stable last frame for {url}"));
+    Ok(true)
 }
 
 #[tauri::command]
