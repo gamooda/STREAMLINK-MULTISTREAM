@@ -6,10 +6,12 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
@@ -22,6 +24,45 @@ const KICK_USER_AGENT_VALUE: &str = "Mozilla/5.0";
 const AVATAR_CACHE_VERSION: u64 = 4;
 const AVATAR_CACHE_TTL_SECONDS: u64 = 21600;
 const AVATAR_CACHE_MISS_TTL_SECONDS: u64 = 300;
+static STATUS_PROBE_RETRIES: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn reserve_status_probe(url: &str) -> bool {
+    let now = Instant::now();
+    let mut retries = STATUS_PROBE_RETRIES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    retries.retain(|_, retry_at| *retry_at > now);
+    if retries.contains_key(url) {
+        return false;
+    }
+    retries.insert(url.to_string(), now + Duration::from_secs(90));
+    true
+}
+
+fn clear_status_probe_retry(url: &str) {
+    if let Ok(mut retries) = STATUS_PROBE_RETRIES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        retries.remove(url);
+    }
+}
+
+fn terminate_process_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x08000000)
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -195,9 +236,10 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
         }
     }
 
-    if meta.supported && !meta.status_known {
+    if meta.supported && !meta.status_known && reserve_status_probe(url) {
         match streamlink_status(app_dir, url).await {
             Ok(live) => {
+                clear_status_probe_retry(url);
                 meta.status_known = true;
                 meta.is_live = live;
             }
@@ -814,6 +856,12 @@ fn extract_external_http_url(line: &str) -> Option<String> {
     }
 }
 
+fn terminate_streamlink_process_tree(child: &mut Child) {
+    if let Some(pid) = child.id() {
+        terminate_process_tree(pid);
+    }
+}
+
 async fn run_streamlink(executable: &Path, arguments: &[&str], limit: Duration) -> Result<ProcessOutput, String> {
     let mut command = Command::new(executable);
     command
@@ -847,9 +895,20 @@ async fn run_streamlink(executable: &Path, arguments: &[&str], limit: Duration) 
 
     let status = match timeout(limit, child.wait()).await {
         Ok(Ok(status)) => status,
-        Ok(Err(error)) => return Err(format!("Ошибка ожидания Streamlink: {error}")),
-        Err(_) => {
+        Ok(Err(error)) => {
+            terminate_streamlink_process_tree(&mut child);
             let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
+            return Err(format!("Ошибка ожидания Streamlink: {error}"));
+        }
+        Err(_) => {
+            terminate_streamlink_process_tree(&mut child);
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
             return Err("Истекло время ожидания Streamlink".to_string());
         }
     };

@@ -256,6 +256,10 @@ function createNasralCard(streamer) {
   timer.className = "streamer-timer";
   timer.textContent = "";
 
+  const streamerCopy = document.createElement("div");
+  streamerCopy.className = "streamer-copy";
+  streamerCopy.append(name, timer);
+
   const actions = document.createElement("div");
   actions.className = "streamer-actions";
 
@@ -287,7 +291,7 @@ function createNasralCard(streamer) {
   }
 
   actions.append(platforms);
-  card.append(avatarWrap, name, timer, actions);
+  card.append(avatarWrap, streamerCopy, actions);
   card.addEventListener("click", event => {
     if (event.target.closest("button,select")) return;
     startBestLiveStream(streamer.urls);
