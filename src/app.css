@@ -300,7 +300,10 @@ button:focus, input:focus, select:focus {
   font-variant-numeric: tabular-nums;
   letter-spacing: .2px;
 }
-.streamer-card.live .streamer-timer, .channel-card.live .channel-timer {
+.streamer-card.live .streamer-timer {
+  color: #d9b477;
+}
+.channel-card.live .channel-timer {
   color: #8fca9d;
 }
 .channel-timer {
