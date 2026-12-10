@@ -715,7 +715,10 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
           playbackTimer = 0;
           await clearPlayback(requestId);
           setVideoMessage("Ошибка воспроизведения", state.error);
-        } else if (state.playing && (quality === "audio_only" || state.hasVideo || state.hasTime)) {
+        } else if (state.playing && (
+          quality === "audio_only" ||
+          (state.hasVideo && (!state.statsAvailable || Number(state.displayedVideoFrames) > 0))
+        )) {
           if (!firstFrameLogged) {
             firstFrameLogged = true;
             logTiming(quality === "audio_only" ? "audio_playing" : "video_ready", state);
@@ -727,7 +730,7 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
           invoke("set_video_visible", {visible:!modalOpen}).catch(() => {});
           window.__TAURI__.event.emit("player-overlay-pause-state", {paused:false}).catch(() => {});
           hideVideoMessage();
-          if (quality !== "audio_only") window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:""}).catch(() => {});
+          if (quality !== "audio_only") window.__TAURI__.event.emit("player-overlay-snapshot", {url:""}).catch(() => {});
           queueVideoBounds();
         } else if (Date.now() - startedAt > 45000) {
           if (!firstFrameLogged) {
