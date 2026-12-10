@@ -121,9 +121,9 @@ fn preserve_previous_metadata(current: &mut ChannelMeta, previous: Option<&Chann
         if current.category.is_empty() {
             current.category = previous.category.clone();
         }
-        if current.live_started_at.is_none() {
-            current.live_started_at = previous.live_started_at.clone();
-        }
+    }
+    if current.is_live && current.live_started_at.is_none() {
+        current.live_started_at = previous.live_started_at.clone();
     }
     if current.avatar_url.is_empty() {
         current.avatar_url = previous.avatar_url.clone();
