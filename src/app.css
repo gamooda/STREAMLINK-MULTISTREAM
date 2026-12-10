@@ -265,6 +265,30 @@ button:focus, input:focus, select:focus {
   background: #282132;
   border-color: #7540c5;
 }
+.streamer-card.connecting, .channel-card.connecting {
+  background: #292319;
+  border-color: #d69a36;
+  box-shadow: inset 0 0 0 1px rgba(214,154,54,.2);
+}
+.streamer-card.connected, .channel-card.connected {
+  background: #1d3025;
+  border-color: #22c55e;
+  box-shadow: inset 0 0 0 1px rgba(34,197,94,.22);
+}
+.streamer-timer, .channel-timer {
+  flex: 0 0 auto;
+  color: #777782;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .2px;
+}
+.streamer-card.live .streamer-timer, .channel-card.live .channel-timer {
+  color: #8fca9d;
+}
+.channel-timer {
+  min-height: 10px;
+}
+
 .avatar-wrap {
   position: relative;
   flex: 0 0 32px;

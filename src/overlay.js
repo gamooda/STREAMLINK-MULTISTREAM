@@ -81,7 +81,7 @@ function updateInfo(info) {
   $("overlay-separator").style.display = info.platform ? "" : "none";
   $("overlay-live").style.display = info.isLive ? "inline-flex" : "none";
   $("overlay-live").disabled = !info.isLive;
-  $("overlay-live").title = "Переподключиться к актуальному live edge";
+  $("overlay-live").title = "Перейти к ближайшему доступному сегменту эфира";
 }
 $("overlay-root").addEventListener("pointermove", showControls);
 $("overlay-root").addEventListener("pointerenter", showControls);
@@ -92,22 +92,28 @@ $("overlay-root").addEventListener("mouseleave", hideControls);
 document.addEventListener("pointermove", showControls, {passive:true});
 window.addEventListener("mousemove", showControls, {passive:true});
 $("overlay-root").addEventListener("click", event => {
-  if (event.target.closest("button,select,input")) return;
-  if (clickTimer) clearTimeout(clickTimer);
-  clickTimer = setTimeout(() => {
-    clickTimer = 0;
-    emit("player-overlay-toggle-pause").catch(() => {});
-  }, 500);
+  if (event.target !== $("overlay-root")) return;
 });
 $("overlay-root").addEventListener("dblclick", event => {
-  if (event.target.closest("button,select,input")) return;
+  if (event.target.closest("button,select,input,.overlay-controls,.overlay-top")) return;
   if (clickTimer) clearTimeout(clickTimer);
   clickTimer = 0;
   emit("player-overlay-toggle-fullscreen").catch(() => {});
 });
-$("overlay-live").addEventListener("click", event => {
+$("overlay-live").addEventListener("click", async event => {
+  event.preventDefault();
   event.stopPropagation();
-  emit("player-overlay-go-live").catch(() => {});
+  const button = $("overlay-live");
+  if (button.disabled) return;
+  button.disabled = true;
+  button.dataset.label = button.textContent;
+  button.lastChild.textContent = "ПЕРЕХОД…";
+  try {
+    await emit("player-overlay-go-live");
+  } catch {
+    button.disabled = false;
+    button.lastChild.textContent = "LIVE";
+  }
   showControls();
 });
 $("overlay-center-indicator").addEventListener("click", event => {
@@ -115,6 +121,7 @@ $("overlay-center-indicator").addEventListener("click", event => {
   emit("player-overlay-toggle-pause").catch(() => {});
 });
 $("overlay-play").addEventListener("click", event => {
+  event.preventDefault();
   event.stopPropagation();
   emit("player-overlay-toggle-pause").catch(() => {});
   showControls();
@@ -129,11 +136,17 @@ $("overlay-mute").addEventListener("click", async event => {
   await applyVolume(currentVolume > 0 ? 0 : lastVolume || 80);
   showControls();
 });
+$("overlay-volume").addEventListener("pointerdown", event => event.stopPropagation());
+$("overlay-volume").addEventListener("click", event => event.stopPropagation());
 $("overlay-volume").addEventListener("input", event => {
+  event.stopPropagation();
   applyVolume(Number(event.target.value));
   showControls();
 });
+$("overlay-quality").addEventListener("pointerdown", event => event.stopPropagation());
+$("overlay-quality").addEventListener("click", event => event.stopPropagation());
 $("overlay-quality").addEventListener("change", async event => {
+  event.stopPropagation();
   const quality = event.target.value;
   try {
     await invoke("set_global_quality", {quality});

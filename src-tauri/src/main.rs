@@ -121,6 +121,9 @@ fn preserve_previous_metadata(current: &mut ChannelMeta, previous: Option<&Chann
         if current.category.is_empty() {
             current.category = previous.category.clone();
         }
+        if current.live_started_at.is_none() {
+            current.live_started_at = previous.live_started_at.clone();
+        }
     }
     if current.avatar_url.is_empty() {
         current.avatar_url = previous.avatar_url.clone();
@@ -459,7 +462,7 @@ fn window_toggle_fullscreen(fullscreen: bool, app: AppHandle) -> Result<(), Stri
 #[tauri::command]
 async fn go_live(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let url = lock(&state.current_url)?.clone().ok_or_else(|| "Сейчас нет активного потока".to_string())?;
-    play_stream(url, None, None, app, state).await
+    play_stream(url, None, Some(true), app, state).await
 }
 
 #[tauri::command]

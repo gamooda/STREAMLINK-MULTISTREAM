@@ -42,6 +42,7 @@ pub struct ChannelMeta {
     pub avatar_url: String,
     pub title: String,
     pub category: String,
+    pub live_started_at: Option<String>,
     pub is_live: bool,
     pub status_known: bool,
     pub supported: bool,
@@ -225,7 +226,7 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
 
 async fn refresh_twitch(client: &Client, meta: &mut ChannelMeta) {
     let escaped = meta.name.replace('\\', "\\\\").replace('"', "\\\"");
-    let query = format!("query {{ user(login: \"{escaped}\") {{ profileImageURL(width: 70) stream {{ title game {{ name }} }} }} }}");
+    let query = format!("query {{ user(login: \"{escaped}\") {{ profileImageURL(width: 70) stream {{ title createdAt game {{ name }} }} }} }}");
     let result = client
         .post("https://gql.twitch.tv/gql")
         .header(CONTENT_TYPE, "application/json")
@@ -244,6 +245,7 @@ async fn refresh_twitch(client: &Client, meta: &mut ChannelMeta) {
                     meta.status_known = true;
                     meta.is_live = stream.is_object() && !stream.is_null();
                     meta.title = value_string(stream, &["title"]).unwrap_or_default();
+                    meta.live_started_at = value_string(stream, &["createdAt", "created_at"]);
                     meta.category = stream.pointer("/game/name").and_then(Value::as_str).unwrap_or_default().to_string();
                 }
             }
@@ -345,6 +347,7 @@ async fn refresh_kick(client: &Client, app_dir: &Path, meta: &mut ChannelMeta) {
             meta.status_known = true;
             meta.is_live = live_flag.unwrap_or_else(|| livestream.is_object() && !livestream.is_null());
             meta.title = value_string(livestream, &["session_title", "title"]).unwrap_or_default();
+            meta.live_started_at = value_string(livestream, &["created_at", "started_at", "start_time"]);
             meta.category = livestream.pointer("/categories/0/name")
                 .and_then(Value::as_str)
                 .or_else(|| livestream.pointer("/category/name").and_then(Value::as_str))
