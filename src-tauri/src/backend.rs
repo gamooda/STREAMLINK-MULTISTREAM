@@ -745,7 +745,7 @@ pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str, ju
         "160p30" => "160p30,160p,worst",
         _ => quality,
     };
-    write_log(app_dir, &format!("Streamlink: starting buffered local HTTP relay for {url} at {selected_quality} using {}", executable.display()));
+    write_log(app_dir, &format!("Streamlink: starting local HTTP relay for {url} at {selected_quality}; segment_threads=default(1), ringbuffer=default(16M), hls_live_edge=default(3), VLC_network_cache=1000ms; executable={}", executable.display()));
     let mut command = Command::new(&executable);
     if jump_to_live {
         command.args(["--hls-live-edge", "1"]);
@@ -756,8 +756,6 @@ pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str, ju
         "--player-external-http-interface", "127.0.0.1",
         "--player-external-http-port", "0",
         "--player-external-http-continuous", "yes",
-        "--stream-segment-threads", "3",
-        "--ringbuffer-size", "32M",
         url,
         selected_quality,
     ]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
@@ -956,11 +954,29 @@ pub fn app_directory() -> Result<PathBuf, String> {
 
 pub fn write_log(app_dir: &Path, message: &str) {
     use std::io::Write;
-    let path = app_dir.join("streamlink-multistream.log");
+    use std::sync::{Mutex, OnceLock};
+    static LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static SECRET_QUERY: OnceLock<Regex> = OnceLock::new();
+    let guard = LOG_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|error| error.into_inner());
+    let logs_dir = app_dir.join("logs");
+    if fs::create_dir_all(&logs_dir).is_err() {
+        drop(guard);
+        return;
+    }
+    let path = logs_dir.join("streamlink-multistream.log");
+    let backup = logs_dir.join("streamlink-multistream.previous.log");
+    if fs::metadata(&path).map(|metadata| metadata.len() >= 12 * 1024 * 1024).unwrap_or(false) {
+        let _ = fs::remove_file(&backup);
+        let _ = fs::rename(&path, &backup);
+    }
+    let sanitized = SECRET_QUERY.get_or_init(|| {
+        Regex::new(r"(?i)([?&](?:access_token|token|sig|signature|auth|authorization|jwt|key|session|password)=)[^&\s]+").unwrap()
+    }).replace_all(message, "$1[redacted]");
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let stamp = chrono_like_timestamp();
-        let _ = writeln!(file, "[{stamp}] {message}");
+        let _ = writeln!(file, "[{stamp}] {sanitized}");
     }
+    drop(guard);
 }
 
 fn chrono_like_timestamp() -> String {

@@ -48,6 +48,10 @@ pub struct PlaybackState {
     pub has_time: bool,
     pub has_video: bool,
     pub paused: bool,
+    pub native_state: i32,
+    pub time_ms: i64,
+    pub video_width: u32,
+    pub video_height: u32,
     pub error: Option<String>,
 }
 
@@ -128,7 +132,7 @@ impl VlcPlayer {
         let arguments = [
             CString::new("--no-video-title-show").unwrap(),
             CString::new("--quiet").unwrap(),
-            CString::new("--network-caching=1800").unwrap(),
+            CString::new("--network-caching=1000").unwrap(),
         ];
         let pointers = arguments.iter().map(|value| value.as_ptr()).collect::<Vec<_>>();
         let instance = unsafe { (functions.new_instance)(pointers.len() as i32, pointers.as_ptr()) };
@@ -255,6 +259,10 @@ impl VlcPlayer {
                 has_time: false,
                 has_video: false,
                 paused: false,
+                native_state: -1,
+                time_ms: -1,
+                video_width: 0,
+                video_height: 0,
                 error: self.error.clone(),
             };
         };
@@ -265,6 +273,10 @@ impl VlcPlayer {
                 has_time: false,
                 has_video: false,
                 paused: false,
+                native_state: -1,
+                time_ms: -1,
+                video_width: 0,
+                video_height: 0,
                 error: self.error.clone(),
             };
         }
@@ -276,7 +288,8 @@ impl VlcPlayer {
         } else {
             self.error.clone()
         };
-        let has_time = unsafe { (functions.get_time)(self.player) > 0 };
+        let time_ms = unsafe { (functions.get_time)(self.player) };
+        let has_time = time_ms > 0;
         let mut width = 0;
         let mut height = 0;
         let has_video = unsafe {
@@ -288,6 +301,10 @@ impl VlcPlayer {
             has_time,
             has_video: if audio_only { false } else { has_video },
             paused: self.paused,
+            native_state,
+            time_ms,
+            video_width: width,
+            video_height: height,
             error: dynamic_error,
         }
     }

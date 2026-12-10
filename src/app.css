@@ -131,9 +131,24 @@ button:focus, input:focus, select:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 48px;
-  min-height: 48px;
+  height: 54px;
+  min-height: 54px;
   padding: 0 10px 0 16px;
+}
+.sidebar-heading-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.system-stats {
+  max-width: 220px;
+  overflow: hidden;
+  color: #777781;
+  font-size: 9px;
+  line-height: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .section-caption {
   color: #adadb8;
@@ -935,6 +950,7 @@ body.sidebar-collapsed .sidebar-heading {
   padding: 0;
 }
 body.sidebar-collapsed .section-caption,
+body.sidebar-collapsed .system-stats,
 body.sidebar-collapsed .event-title,
 body.sidebar-collapsed .event-chevron,
 body.sidebar-collapsed .streamer-name,

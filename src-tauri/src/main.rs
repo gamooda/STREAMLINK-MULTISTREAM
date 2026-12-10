@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::ptr::null_mut;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::process::Child;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, State};
 use tauri::webview::WebviewWindow;
@@ -43,6 +44,9 @@ struct AppState {
     audio_only: AtomicBool,
     volume: AtomicI32,
     global_quality: Mutex<String>,
+    system: Mutex<System>,
+    system_stats: Mutex<SystemStats>,
+    last_diagnostic_log: Mutex<Instant>,
 }
 
 #[derive(Clone, Serialize)]
@@ -57,6 +61,20 @@ struct NasralStreamer {
 struct StartupInfo {
     ready: bool,
     error: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemStats {
+    cpu_percent: f32,
+    ram_used_mb: u64,
+    ram_total_mb: u64,
+    app_cpu_percent: f32,
+    app_ram_mb: u64,
+    streamlink_cpu_percent: f32,
+    streamlink_ram_mb: u64,
+    cpu_cores: usize,
+    streamlink_running: bool,
 }
 
 const NASRAL: [NasralStreamer; 16] = [
@@ -402,6 +420,95 @@ fn get_playback_state(state: State<'_, AppState>) -> Result<PlaybackState, Strin
 }
 
 #[tauri::command]
+fn get_system_stats(state: State<'_, AppState>) -> Result<SystemStats, String> {
+    Ok(lock(&state.system_stats)?.clone())
+}
+
+fn collect_system_stats(state: &AppState) -> Result<(), String> {
+    let streamlink_pid = lock(&state.streamlink)?.as_ref().and_then(|child| child.id()).map(Pid::from_u32);
+    let app_pid = Pid::from_u32(std::process::id());
+    let mut pids = vec![app_pid];
+    if let Some(pid) = streamlink_pid {
+        pids.push(pid);
+    }
+
+    let (stats, streamlink_running) = {
+        let mut system = lock(&state.system)?;
+        system.refresh_cpu_usage();
+        system.refresh_memory();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            false,
+            ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        );
+        let cores = system.cpus().len().max(1);
+        let app_process = system.process(app_pid);
+        let streamlink_process = streamlink_pid.and_then(|pid| system.process(pid));
+        let app_cpu = app_process.map(|process| process.cpu_usage() / cores as f32).unwrap_or(0.0);
+        let app_memory = app_process.map(|process| process.memory() / 1024 / 1024).unwrap_or(0);
+        let streamlink_cpu = streamlink_process.map(|process| process.cpu_usage() / cores as f32).unwrap_or(0.0);
+        let streamlink_memory = streamlink_process.map(|process| process.memory() / 1024 / 1024).unwrap_or(0);
+        let stats = SystemStats {
+            cpu_percent: system.global_cpu_usage(),
+            ram_used_mb: system.used_memory() / 1024 / 1024,
+            ram_total_mb: system.total_memory() / 1024 / 1024,
+            app_cpu_percent: app_cpu,
+            app_ram_mb: app_memory,
+            streamlink_cpu_percent: streamlink_cpu,
+            streamlink_ram_mb: streamlink_memory,
+            cpu_cores: cores,
+            streamlink_running: streamlink_process.is_some(),
+        };
+        (stats, streamlink_process.is_some())
+    };
+
+    *lock(&state.system_stats)? = stats.clone();
+    let should_log = {
+        let mut last = lock(&state.last_diagnostic_log)?;
+        if last.elapsed() >= Duration::from_secs(60) {
+            *last = Instant::now();
+            true
+        } else {
+            false
+        }
+    };
+
+    if should_log {
+        let current_url = lock(&state.current_url)?.clone();
+        let quality = lock(&state.global_quality)?.clone();
+        let audio_only = state.audio_only.load(Ordering::Acquire);
+        let playback = lock(&state.player)?.state(audio_only);
+        let active_channel = current_url.as_deref().map(|url| {
+            let (platform, _) = backend::platform_for_url(url);
+            format!("{platform}/{}", backend::channel_name(url))
+        }).unwrap_or_else(|| "none".to_string());
+        backend::write_log(&state.app_dir, &format!(
+            "DIAGNOSTICS system_cpu={:.1}% system_ram={}/{}MB app_cpu={:.1}% app_ram={}MB streamlink_running={} streamlink_cpu={:.1}% streamlink_ram={}MB cores={} channel={} quality={} vlc_state={} vlc_time_ms={} video={}x{} playing={} paused={} has_time={} error={}",
+            stats.cpu_percent,
+            stats.ram_used_mb,
+            stats.ram_total_mb,
+            stats.app_cpu_percent,
+            stats.app_ram_mb,
+            streamlink_running,
+            stats.streamlink_cpu_percent,
+            stats.streamlink_ram_mb,
+            stats.cpu_cores,
+            active_channel,
+            quality,
+            playback.native_state,
+            playback.time_ms,
+            playback.video_width,
+            playback.video_height,
+            playback.playing,
+            playback.paused,
+            playback.has_time,
+            playback.error.as_deref().unwrap_or("none")
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn set_video_bounds(x: i32, y: i32, width: i32, height: i32, state: State<'_, AppState>) -> Result<(), String> {
     if let Some(video) = lock(&state.video)?.as_ref() {
         video.set_bounds(x, y, width, height);
@@ -603,6 +710,10 @@ fn initialize_app_state() -> Result<AppState, String> {
     }
     backend::save_channels(&app_dir, &channels)?;
     let player = VlcPlayer::uninitialized();
+    let mut system = System::new_all();
+    system.refresh_cpu_usage();
+    system.refresh_memory();
+    backend::write_log(&app_dir, &format!("Diagnostics: monitoring enabled; app_pid={} os={} arch={}", std::process::id(), std::env::consts::OS, std::env::consts::ARCH));
     backend::write_log(&app_dir, "Tauri setup: VLC and native video surface deferred until first playback");
     Ok(AppState {
         app_dir,
@@ -617,6 +728,9 @@ fn initialize_app_state() -> Result<AppState, String> {
         audio_only: AtomicBool::new(false),
         volume: AtomicI32::new(80),
         global_quality: Mutex::new(global_quality),
+        system: Mutex::new(system),
+        system_stats: Mutex::new(SystemStats::default()),
+        last_diagnostic_log: Mutex::new(Instant::now()),
     })
 }
 
@@ -654,6 +768,17 @@ fn main() {
                 configure_player_overlay(&overlay, &owner).map_err(SetupError)?;
                 overlay.hide().map_err(|error| SetupError(error.to_string()))?;
             }
+            let monitor_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(1));
+                loop {
+                    interval.tick().await;
+                    let state = monitor_app.state::<AppState>();
+                    if let Err(error) = collect_system_stats(&state) {
+                        startup_log(&format!("Diagnostics collection failed: {error}"));
+                    }
+                }
+            });
             backend::write_log(&app_dir, "Tauri setup completed");
             Ok(())
         })
@@ -674,6 +799,7 @@ fn main() {
             set_volume,
             get_volume,
             get_playback_state,
+            get_system_stats,
             set_video_bounds,
             set_player_overlay_bounds,
             set_video_visible,
