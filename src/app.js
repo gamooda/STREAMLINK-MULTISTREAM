@@ -26,6 +26,7 @@ let nasralNotificationTimer = 0;
 let titlebarPointer = null;
 let playbackRequestId = 0;
 let systemStatsRefreshing = false;
+let activeMetaRefreshing = false;
 let pendingNotificationUrl = "";
 const liveObservedAt = new Map();
 
@@ -1142,9 +1143,22 @@ async function refreshSingleChannel(url) {
   }
 }
 
+async function refreshActiveChannel() {
+  if (!activeUrl || activeMetaRefreshing) return;
+  activeMetaRefreshing = true;
+  try {
+    const meta = await invoke("refresh_channel", {url:activeUrl});
+    setMeta(meta);
+  } catch {} finally {
+    activeMetaRefreshing = false;
+  }
+}
+
 setInterval(() => {
   if (document.hidden) return;
-  if (!activeUrl && !channelsRefreshing) refreshChannels();
+  const activeIsInExpandedNasral = activeUrl && nasralExpanded && nasral.some(streamer => streamer.urls.includes(activeUrl));
+  if (activeUrl && !activeIsInExpandedNasral) refreshActiveChannel();
+  else if (!activeUrl && !channelsRefreshing) refreshChannels();
   if (nasralExpanded && !nasralRefreshing) refreshNasralStatuses();
 }, 20000);
 
