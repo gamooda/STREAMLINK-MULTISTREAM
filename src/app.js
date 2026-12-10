@@ -223,6 +223,7 @@ function setMeta(meta) {
   updateNasralCardByUrl(meta.url);
   updatePlayerOverlayInfo();
   sortChannelCards();
+  sortNasralCards();
 }
 
 function avatarInitial(name) {
@@ -400,12 +401,25 @@ function updateNasralCardByUrl(url) {
 
 function sortNasralCards() {
   if (!nasralExpanded) return;
+  const originalOrder = new Map(nasral.map((streamer, index) => [streamer.name, index]));
+  const getRank = streamer => {
+    const liveMetas = streamer.urls
+      .map(getMeta)
+      .filter(meta => meta.statusKnown && meta.isLive && meta.supported);
+    return {
+      live: liveMetas.length > 0,
+      viewers: liveMetas.reduce((maximum, meta) => Math.max(maximum, Number(meta.viewerCount) || 0), 0)
+    };
+  };
   const sorted = [...nasral].sort((a,b) => {
-    const aLive = a.urls.some(url => { const m=getMeta(url); return m.statusKnown && m.isLive && m.supported; });
-    const bLive = b.urls.some(url => { const m=getMeta(url); return m.statusKnown && m.isLive && m.supported; });
-    if (a.name.toLowerCase() === "mistafaker") return -1;
-    if (b.name.toLowerCase() === "mistafaker") return 1;
-    return Number(bLive) - Number(aLive);
+    const aSpecial = a.name.toLowerCase() === "mistafaker";
+    const bSpecial = b.name.toLowerCase() === "mistafaker";
+    if (aSpecial !== bSpecial) return aSpecial ? -1 : 1;
+    const aRank = getRank(a);
+    const bRank = getRank(b);
+    if (aRank.live !== bRank.live) return aRank.live ? -1 : 1;
+    if (aRank.viewers !== bRank.viewers) return bRank.viewers - aRank.viewers;
+    return originalOrder.get(a.name) - originalOrder.get(b.name);
   });
   const panel = $("nasral-panel");
   const desired = sorted.map(streamer => nasralCards.get(streamer.name)?.card).filter(Boolean);
@@ -656,18 +670,14 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
     controlsTimer = 0;
   }
   if (activeUrl) {
+    const previousUrl = activeUrl;
     try {
-      const captured = await invoke("capture_last_frame");
-      if (captured) await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:captured});
+      await invoke("capture_last_frame");
+      await window.__TAURI__.event.emit("player-overlay-snapshot", {url:previousUrl});
     } catch {}
   }
   if (requestId !== playbackRequestId) return;
-  try {
-    const previousFrame = await invoke("get_last_frame", {url});
-    await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:previousFrame || ""});
-  } catch {
-    await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:""}).catch(() => {});
-  }
+  await window.__TAURI__.event.emit("player-overlay-snapshot", {url}).catch(() => {});
   playbackReady = false;
   activeUrl = url;
   document.body.classList.remove("controls-hidden");
@@ -754,9 +764,10 @@ async function clearPlayback(expectedRequestId = null) {
     playbackTimer = 0;
   }
   if (activeUrl) {
+    const previousUrl = activeUrl;
     try {
-      const captured = await invoke("capture_last_frame");
-      if (captured) await window.__TAURI__.event.emit("player-overlay-snapshot", {dataUrl:captured});
+      await invoke("capture_last_frame");
+      await window.__TAURI__.event.emit("player-overlay-snapshot", {url:previousUrl});
     } catch {}
   }
   try {
@@ -1149,7 +1160,10 @@ listen("player-overlay-quality-changed", event => {
   syncQualitySelectors();
   if (activeUrl) startStream(activeUrl, globalQuality);
 });
-listen("player-overlay-ready", updatePlayerOverlayInfo);
+listen("player-overlay-ready", () => {
+  updatePlayerOverlayInfo();
+  if (activeUrl) window.__TAURI__.event.emit("player-overlay-snapshot", {url:activeUrl}).catch(() => {});
+});
 listen("player-overlay-connect-notification", event => {
   const url = event.payload?.url;
   hideNasralNotification();
