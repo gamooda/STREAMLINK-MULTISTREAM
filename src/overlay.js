@@ -277,8 +277,6 @@ const snapshotListenerReady = listen("player-overlay-snapshot", async event => {
     $("overlay-loader").classList.remove("visible");
     return;
   }
-  $("overlay-loader").classList.add("visible");
-  $("overlay-loader-text").textContent = "Подключение к потоку…";
   try {
     const dataUrl = await invoke("get_last_frame", {url});
     if (requestId !== snapshotRequestId) return;

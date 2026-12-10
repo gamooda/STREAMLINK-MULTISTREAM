@@ -647,7 +647,7 @@ function hideVideoMessage() {
 }
 
 function setPlayerLoading(visible, message = "") {
-  window.__TAURI__.event.emit("player-overlay-loading", {visible, message}).catch(() => {});
+  return window.__TAURI__.event.emit("player-overlay-loading", {visible, message});
 }
 
 function applyInternetStatus(known, online) {
@@ -657,7 +657,17 @@ function applyInternetStatus(known, online) {
   internetKnown = true;
   internetOnline = online;
   if (!online) {
-    if (activeUrl) networkRecoveryUrl = activeUrl;
+    if (activeUrl) {
+      networkRecoveryUrl = activeUrl;
+      if (wasOnline) {
+        const snapshotUrl = activeUrl;
+        invoke("capture_last_frame").then(() => {
+          if (activeUrl === snapshotUrl || networkRecoveryUrl === snapshotUrl) {
+            window.__TAURI__.event.emit("player-overlay-snapshot", {url:snapshotUrl}).catch(() => {});
+          }
+        }).catch(() => {});
+      }
+    }
     if (activeUrl || networkRecoveryUrl) {
       setControlsEnabled(false);
       setVideoMessage("Нет подключения к интернету", "Ожидаем восстановления сети…");
@@ -723,7 +733,7 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
   playbackReady = false;
   activeUrl = url;
   if (!internetOnline) networkRecoveryUrl = url;
-  setPlayerLoading(true, "Подключение к потоку…");
+  await setPlayerLoading(true, "Подключение к потоку…").catch(() => {});
   await window.__TAURI__.event.emit("player-overlay-snapshot", {url}).catch(() => {});
   document.body.classList.remove("controls-hidden");
   for (const [key, item] of channelCards) {
@@ -1351,10 +1361,15 @@ listen("player-overlay-quality-changed", event => {
   syncQualitySelectors();
   if (activeUrl) startStream(activeUrl, globalQuality);
 });
-listen("player-overlay-ready", () => {
+listen("player-overlay-ready", async () => {
   updatePlayerOverlayInfo();
-  if (activeUrl) window.__TAURI__.event.emit("player-overlay-snapshot", {url:activeUrl}).catch(() => {});
-  if (activeUrl && !playbackReady) setPlayerLoading(true, internetOnline ? "Подключение к потоку…" : "Нет подключения к интернету");
+  const loadingUrl = activeUrl || networkRecoveryUrl;
+  if (loadingUrl && !playbackReady) {
+    await setPlayerLoading(true, internetOnline ? "Подключение к потоку…" : "Нет подключения к интернету").catch(() => {});
+    await window.__TAURI__.event.emit("player-overlay-snapshot", {url:loadingUrl}).catch(() => {});
+  } else {
+    await window.__TAURI__.event.emit("player-overlay-snapshot", {url:""}).catch(() => {});
+  }
 });
 listen("player-overlay-connect-notification", event => {
   const url = event.payload?.url;
