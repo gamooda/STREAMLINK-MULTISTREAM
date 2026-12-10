@@ -229,10 +229,8 @@ Promise.all([invoke("get_global_quality"), invoke("get_volume")]).then(([quality
   updateVolume(volume);
 }).catch(() => {});
 document.addEventListener("contextmenu", event => event.preventDefault());
-emit("player-overlay-ready").catch(() => {});
-
 let snapshotRequestId = 0;
-listen("player-overlay-snapshot", async event => {
+const snapshotListenerReady = listen("player-overlay-snapshot", async event => {
   const requestId = ++snapshotRequestId;
   const url = event.payload?.url || "";
   const layer = $("overlay-snapshot");
@@ -262,3 +260,5 @@ listen("player-overlay-snapshot", async event => {
     if (requestId === snapshotRequestId) layer.classList.remove("visible");
   }
 });
+
+snapshotListenerReady.then(() => emit("player-overlay-ready")).catch(() => {});
