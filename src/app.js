@@ -95,7 +95,20 @@ function livePlatformPriority(url) {
   const key = platformKey(url);
   if (key === "twitch") return 0;
   if (key === "kick") return 1;
-  return 2;
+  if (key === "vk") return 2;
+  if (key === "goodgame") return 3;
+  return 4;
+}
+
+function selectLiveMeta(urls) {
+  const candidates = urls
+    .map(getMeta)
+    .filter(meta => meta.statusKnown && meta.isLive && meta.supported);
+  candidates.sort((a, b) => {
+    const timestampPriority = Number(!!b.liveStartedAt) - Number(!!a.liveStartedAt);
+    return timestampPriority || livePlatformPriority(a.url) - livePlatformPriority(b.url);
+  });
+  return candidates[0] || null;
 }
 
 async function startBestLiveStream(urls) {
@@ -256,9 +269,13 @@ function createNasralCard(streamer) {
     button.className = "platform-button";
     button.title = platformName(url) + " — статус не проверен";
     button.innerHTML = platformSvg(url, false);
-    button.disabled = true;
+    button.disabled = key !== "wtv";
     button.addEventListener("click", event => {
       event.stopPropagation();
+      if (key === "wtv") {
+        invoke("open_external", {url}).catch(error => showMessage(String(error)));
+        return;
+      }
       const meta = getMeta(url);
       if (meta.statusKnown && meta.isLive && meta.supported) {
         startStream(url, globalQuality);
@@ -290,7 +307,8 @@ function updateNasralCard(name) {
   item.card.classList.toggle("active", urls.some(url => url === activeUrl));
   item.card.classList.toggle("connecting", urls.some(url => url === activeUrl) && !playbackReady);
   item.card.classList.toggle("connected", urls.some(url => url === activeUrl) && playbackReady);
-  item.timer.textContent = live ? formatLiveDuration(metas.find(meta => meta.isLive)?.liveStartedAt, urls.find(url => getMeta(url).isLive)) : "";
+  const timerMeta = selectLiveMeta(urls);
+  item.timer.textContent = timerMeta ? formatLiveDuration(timerMeta.liveStartedAt, timerMeta.url) : "";
 
   const sourceMeta = metas.find(meta => meta.avatarData || meta.avatarUrl) || metas.find(meta => meta.platform === "Kick") || null;
   const sourceAvatar = sourceMeta?.avatarData || null;
@@ -313,15 +331,19 @@ function updateNasralCard(name) {
   for (const url of urls) {
     const button = item.buttons.get(url);
     const meta = getMeta(url);
+    const key = platformKey(url);
     const supported = meta.supported ?? platformSupported(url);
+    const isExternal = key === "wtv";
     const isLive = meta.statusKnown && meta.isLive && supported;
-    button.disabled = !isLive;
+    button.disabled = !isExternal && !isLive;
     button.classList.toggle("live", isLive);
     button.innerHTML = platformSvg(url, isLive);
-    button.classList.toggle("wide", platformKey(url) === "goodgame");
-    button.title = isLive
-      ? platformName(url) + " — эфир идёт"
-      : platformName(url) + " — " + (supported ? (meta.statusKnown ? "не в эфире" : "проверка не завершена") : "проверка недоступна");
+    button.classList.toggle("wide", key === "goodgame");
+    button.title = isExternal
+      ? "W.TV — открыть в браузере"
+      : isLive
+        ? platformName(url) + " — эфир идёт"
+        : platformName(url) + " — " + (supported ? (meta.statusKnown ? "не в эфире" : "проверка не завершена") : "проверка недоступна");
   }
 }
 
