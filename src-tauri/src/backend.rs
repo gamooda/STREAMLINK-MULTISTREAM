@@ -40,15 +40,6 @@ fn reserve_status_probe(url: &str) -> bool {
     true
 }
 
-fn clear_status_probe_retry(url: &str) {
-    if let Ok(mut retries) = STATUS_PROBE_RETRIES
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-    {
-        retries.remove(url);
-    }
-}
-
 fn terminate_process_tree(pid: u32) {
     #[cfg(windows)]
     {
@@ -210,7 +201,7 @@ pub fn platform_for_url(url: &str) -> (String, bool) {
     }
 }
 
-pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> ChannelMeta {
+pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str, allow_status_probe: bool) -> ChannelMeta {
     let (platform, supported) = platform_for_url(url);
     let mut meta = ChannelMeta {
         name: channel_name(url),
@@ -236,15 +227,17 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str) -> Chan
         }
     }
 
-    if meta.supported && !meta.status_known && reserve_status_probe(url) {
+    if allow_status_probe && meta.supported && !meta.status_known && reserve_status_probe(url) {
+        let probe_started = Instant::now();
+        write_log(app_dir, &format!("STATUS_PROBE started url={url}"));
         match streamlink_status(app_dir, url).await {
             Ok(live) => {
-                clear_status_probe_retry(url);
                 meta.status_known = true;
                 meta.is_live = live;
+                write_log(app_dir, &format!("STATUS_PROBE completed url={url} live={live} elapsed_ms={}", probe_started.elapsed().as_millis()));
             }
             Err(error) => {
-                write_log(app_dir, &format!("Status probe failed for {url}: {error}"));
+                write_log(app_dir, &format!("STATUS_PROBE failed url={url} elapsed_ms={} error={error}", probe_started.elapsed().as_millis()));
             }
         }
     }
@@ -777,6 +770,7 @@ pub async fn resolve_stream(app_dir: &Path, url: &str, quality: &str) -> Result<
 
 
 pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str, jump_to_live: bool) -> Result<(Child, String), String> {
+    let started_at = Instant::now();
     if !valid_quality(quality) {
         return Err("Неизвестное качество потока".to_string());
     }
@@ -824,7 +818,7 @@ pub async fn start_streamlink_proxy(app_dir: &Path, url: &str, quality: &str, ju
             return Err("Streamlink не сообщил адрес локального видеопотока. Проверьте streamlink-multistream.log".to_string());
         }
     };
-    write_log(app_dir, &format!("Streamlink: local HTTP relay ready at {local_url}"));
+    write_log(app_dir, &format!("Streamlink: local HTTP relay ready at {local_url}; elapsed_ms={}", started_at.elapsed().as_millis()));
     Ok((child, local_url))
 }
 

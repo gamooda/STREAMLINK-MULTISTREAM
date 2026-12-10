@@ -584,6 +584,16 @@ function setControlsEnabled(enabled) {
 
 async function startStream(url, quality = globalQuality, jumpToLive = false) {
   const requestId = ++playbackRequestId;
+  const playbackStartedAt = performance.now();
+  let firstFrameLogged = false;
+  const logTiming = (stage, state = null) => {
+    invoke("log_playback_timing", {
+      stage,
+      elapsedMs: Math.max(0, Math.round(performance.now() - playbackStartedAt)),
+      width: Number(state?.videoWidth) || 0,
+      height: Number(state?.videoHeight) || 0
+    }).catch(() => {});
+  };
   const meta = getMeta(url);
   if (!meta.statusKnown || !meta.isLive || !meta.supported) {
     showMessage("Канал сейчас не в эфире");
@@ -608,8 +618,10 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
   setVideoMessage("Подключение к потоку…", meta.name + " · " + quality);
   try {
     await invoke("stop_stream");
+    logTiming("previous_stream_stopped");
     if (requestId !== playbackRequestId) return;
     await invoke("play_stream", {url, quality, liveEdge:jumpToLive});
+    logTiming("streamlink_vlc_started");
     if (requestId !== playbackRequestId) return;
     await new Promise(resolve => requestAnimationFrame(resolve));
     await updateVideoBounds();
@@ -624,11 +636,19 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
           return;
         }
         if (state.error) {
+          if (!firstFrameLogged) {
+            firstFrameLogged = true;
+            logTiming("playback_start_timeout", state);
+          }
           clearInterval(playbackTimer);
           playbackTimer = 0;
           await clearPlayback(requestId);
           setVideoMessage("Ошибка воспроизведения", state.error);
         } else if (state.playing && (quality === "audio_only" || state.hasVideo || state.hasTime)) {
+          if (!firstFrameLogged && (quality === "audio_only" || Number(state.displayedVideoFrames) > 0 || (!state.statsAvailable && state.hasVideo))) {
+            firstFrameLogged = true;
+            logTiming(quality === "audio_only" ? "audio_playing" : "first_video_frame", state);
+          }
           clearInterval(playbackTimer);
           playbackTimer = 0;
           setControlsEnabled(true);
@@ -638,6 +658,10 @@ async function startStream(url, quality = globalQuality, jumpToLive = false) {
           hideVideoMessage();
           queueVideoBounds();
         } else if (Date.now() - startedAt > 45000) {
+          if (!firstFrameLogged) {
+            firstFrameLogged = true;
+            logTiming("playback_start_timeout", state);
+          }
           clearInterval(playbackTimer);
           playbackTimer = 0;
           await clearPlayback(requestId);

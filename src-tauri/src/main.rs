@@ -268,7 +268,8 @@ fn set_global_quality(quality: String, state: State<'_, AppState>) -> Result<(),
 async fn refresh_channel(url: String, state: State<'_, AppState>) -> Result<ChannelMeta, String> {
     let client = state.client.clone();
     let app_dir = state.app_dir.clone();
-    let mut meta = backend::refresh_channel(&client, &app_dir, &url).await;
+    let allow_status_probe = lock(&state.current_url)?.is_none();
+    let mut meta = backend::refresh_channel(&client, &app_dir, &url, allow_status_probe).await;
     {
         let mut metadata = lock(&state.metadata)?;
         preserve_previous_metadata(&mut meta, metadata.get(&url));
@@ -283,8 +284,9 @@ async fn refresh_all(state: State<'_, AppState>) -> Result<Vec<ChannelMeta>, Str
     let client = state.client.clone();
     let app_dir = state.app_dir.clone();
     let mut results = Vec::with_capacity(urls.len());
+    let allow_status_probe = lock(&state.current_url)?.is_none();
     for url in urls {
-        let mut meta = backend::refresh_channel(&client, &app_dir, &url).await;
+        let mut meta = backend::refresh_channel(&client, &app_dir, &url, allow_status_probe).await;
         {
             let mut metadata = lock(&state.metadata)?;
             preserve_previous_metadata(&mut meta, metadata.get(&url));
@@ -414,6 +416,27 @@ fn set_volume(value: i32, state: State<'_, AppState>) -> Result<i32, String> {
 #[tauri::command]
 fn get_volume(state: State<'_, AppState>) -> i32 {
     state.volume.load(Ordering::Acquire)
+}
+
+#[tauri::command]
+fn log_playback_timing(
+    stage: String,
+    elapsed_ms: u64,
+    width: u32,
+    height: u32,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if !matches!(
+        stage.as_str(),
+        "previous_stream_stopped" | "streamlink_vlc_started" | "first_video_frame" | "audio_playing" | "playback_start_timeout"
+    ) {
+        return Err("Неизвестный этап диагностики воспроизведения".to_string());
+    }
+    backend::write_log(
+        &state.app_dir,
+        &format!("PLAYBACK_TIMING stage={stage} elapsed_ms={elapsed_ms} resolution={width}x{height}"),
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -867,6 +890,7 @@ fn main() {
             refresh_all,
             play_stream,
             stop_stream,
+            log_playback_timing,
             toggle_pause,
             set_volume,
             get_volume,
