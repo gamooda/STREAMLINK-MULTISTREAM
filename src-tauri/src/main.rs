@@ -548,7 +548,7 @@ fn get_system_stats(state: State<'_, AppState>) -> Result<SystemStats, String> {
 
 async fn probe_connectivity(client: &Client, url: &str) -> Option<u64> {
     let started = Instant::now();
-    let response = client.get(url).timeout(Duration::from_secs(2)).send().await.ok()?;
+    let response = client.get(url).timeout(Duration::from_millis(1200)).send().await.ok()?;
     if response.status().is_success() {
         Some(started.elapsed().as_millis().max(1) as u64)
     } else {
@@ -1023,7 +1023,7 @@ fn main() {
                     if let Err(error) = collect_system_stats(&state) {
                         startup_log(&format!("Diagnostics collection failed: {error}"));
                     }
-                    if last_connectivity_check.map(|last| last.elapsed() >= Duration::from_secs(4)).unwrap_or(true) {
+                    if last_connectivity_check.map(|last| last.elapsed() >= Duration::from_secs(2)).unwrap_or(true) {
                         last_connectivity_check = Some(Instant::now());
                         let (online, latency) = check_internet(&state.client).await;
                         let was_known = state.internet_known.swap(true, Ordering::AcqRel);

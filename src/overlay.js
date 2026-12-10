@@ -231,7 +231,9 @@ $("overlay-notification-connect").addEventListener("click", event => {
 $("overlay-notification-close").addEventListener("click", event => {
   event.stopPropagation();
   hideOverlayNotification();
+  emit("player-overlay-notification-dismissed").catch(() => {});
 });
+listen("player-overlay-hide-notification", hideOverlayNotification);
 listen("stream-notification", event => showOverlayNotification(event.payload));
 listen("player-overlay-loading", event => {
   const payload = event.payload || {};
@@ -272,8 +274,11 @@ const snapshotListenerReady = listen("player-overlay-snapshot", async event => {
   if (!url) {
     layer.classList.remove("visible");
     image.removeAttribute("src");
+    $("overlay-loader").classList.remove("visible");
     return;
   }
+  $("overlay-loader").classList.add("visible");
+  $("overlay-loader-text").textContent = "Подключение к потоку…";
   try {
     const dataUrl = await invoke("get_last_frame", {url});
     if (requestId !== snapshotRequestId) return;
