@@ -407,10 +407,13 @@ function sortNasralCards() {
     if (b.name.toLowerCase() === "mistafaker") return 1;
     return Number(bLive) - Number(aLive);
   });
-  for (const streamer of sorted) {
-    const item = nasralCards.get(streamer.name);
-    if (item) $("nasral-panel").append(item.card);
-  }
+  const panel = $("nasral-panel");
+  const desired = sorted.map(streamer => nasralCards.get(streamer.name)?.card).filter(Boolean);
+  const current = Array.from(panel.children);
+  if (current.length === desired.length && current.every((card, index) => card === desired[index])) return;
+  const fragment = document.createDocumentFragment();
+  for (const card of desired) fragment.append(card);
+  panel.append(fragment);
 }
 
 async function refreshNasralStatuses() {
@@ -578,9 +581,13 @@ function sortChannelCards() {
     const mb = getMeta(b.url);
     return Number(mb.statusKnown && mb.isLive) - Number(ma.statusKnown && ma.isLive);
   });
-  for (const entry of sorted) {
-    const item = channelCards.get(entry.url);
-    if (item) $("channel-list").append(item.card);
+  const list = $("channel-list");
+  const desired = sorted.map(entry => channelCards.get(entry.url)?.card).filter(Boolean);
+  const current = Array.from(list.children);
+  if (current.length !== desired.length || !current.every((card, index) => card === desired[index])) {
+    const fragment = document.createDocumentFragment();
+    for (const card of desired) fragment.append(card);
+    list.append(fragment);
   }
   updateEmptyState();
 }
@@ -893,10 +900,11 @@ async function loadInitialState() {
 function buildNasral() {
   $("nasral-panel").replaceChildren();
   nasralCards.clear();
-  for (const streamer of nasral) {
+  nasral.forEach((streamer, index) => {
     const card = createNasralCard(streamer);
+    card.style.setProperty("--nasral-index", String(index));
     $("nasral-panel").append(card);
-  }
+  });
 }
 
 async function updateVideoBounds() {
@@ -1009,6 +1017,7 @@ $("nasral-toggle").addEventListener("click", async () => {
     void section.offsetWidth;
     section.classList.add("reveal");
     requestAnimationFrame(() => { panel.style.maxHeight = panel.scrollHeight + "px"; });
+    window.setTimeout(() => section.classList.remove("reveal"), Math.max(500, nasralCards.size * 35 + 400));
   } else {
     panel.style.maxHeight = "0px";
   }
