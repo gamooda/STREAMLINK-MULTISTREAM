@@ -260,7 +260,7 @@ impl VlcPlayer {
         }
         let path = path.to_str().ok_or_else(|| "Путь к снимку содержит неподдерживаемые символы".to_string())?;
         let path = CString::new(path).map_err(|_| "Путь к снимку содержит недопустимый символ".to_string())?;
-        let result = unsafe { (functions.take_snapshot)(self.player, 0, path.as_ptr(), 0, 0) };
+        let result = unsafe { (functions.take_snapshot)(self.player, 0, path.as_ptr(), 640, 360) };
         if result != 0 {
             return Err(format!("VLC не смог сохранить последний кадр: код {result}"));
         }
