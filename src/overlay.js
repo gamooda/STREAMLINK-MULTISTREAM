@@ -33,6 +33,7 @@ function updateVolume(value) {
   currentVolume = Math.max(0, Math.min(100, Number(value) || 0));
   if (currentVolume > 0) lastVolume = currentVolume;
   $("overlay-volume").value = String(currentVolume);
+  $("overlay-volume").style.setProperty("--volume-fill", currentVolume + "%");
   $("overlay-volume-value").textContent = currentVolume + "%";
   setVolumeIcon(currentVolume);
 }
