@@ -20,6 +20,28 @@ type GetTime = unsafe extern "C" fn(Player) -> i64;
 type GetSize = unsafe extern "C" fn(Player, u32, *mut u32, *mut u32) -> i32;
 type GetState = unsafe extern "C" fn(Player) -> i32;
 type SetPause = unsafe extern "C" fn(Player, i32);
+type GetMedia = unsafe extern "C" fn(Player) -> Media;
+type GetMediaStats = unsafe extern "C" fn(Media, *mut VlcMediaStats) -> i32;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct VlcMediaStats {
+    read_bytes: i32,
+    input_bitrate: f32,
+    demux_read_bytes: i32,
+    demux_bitrate: f32,
+    demux_corrupted: i32,
+    demux_discontinuity: i32,
+    decoded_video: i32,
+    decoded_audio: i32,
+    displayed_pictures: i32,
+    lost_pictures: i32,
+    played_audio_buffers: i32,
+    lost_audio_buffers: i32,
+    sent_packets: i32,
+    sent_bytes: i32,
+    send_bitrate: f32,
+}
 
 #[derive(Clone, Copy)]
 struct Functions {
@@ -38,6 +60,8 @@ struct Functions {
     get_size: GetSize,
     get_state: GetState,
     set_pause: SetPause,
+    get_media: GetMedia,
+    get_media_stats: GetMediaStats,
 }
 
 #[derive(serde::Serialize)]
@@ -52,6 +76,12 @@ pub struct PlaybackState {
     pub time_ms: i64,
     pub video_width: u32,
     pub video_height: u32,
+    pub stats_available: bool,
+    pub decoded_video_frames: i32,
+    pub displayed_video_frames: i32,
+    pub lost_video_frames: i32,
+    pub demux_discontinuities: i32,
+    pub demux_corrupted: i32,
     pub error: Option<String>,
 }
 
@@ -126,6 +156,8 @@ impl VlcPlayer {
                 get_size: symbol(&library, b"libvlc_video_get_size\0")?,
                 get_state: symbol(&library, b"libvlc_media_player_get_state\0")?,
                 set_pause: symbol(&library, b"libvlc_media_player_set_pause\0")?,
+                get_media: symbol(&library, b"libvlc_media_player_get_media\0")?,
+                get_media_stats: symbol(&library, b"libvlc_media_get_stats\0")?,
             }
         };
 
@@ -263,6 +295,12 @@ impl VlcPlayer {
                 time_ms: -1,
                 video_width: 0,
                 video_height: 0,
+                stats_available: false,
+                decoded_video_frames: 0,
+                displayed_video_frames: 0,
+                lost_video_frames: 0,
+                demux_discontinuities: 0,
+                demux_corrupted: 0,
                 error: self.error.clone(),
             };
         };
@@ -277,6 +315,12 @@ impl VlcPlayer {
                 time_ms: -1,
                 video_width: 0,
                 video_height: 0,
+                stats_available: false,
+                decoded_video_frames: 0,
+                displayed_video_frames: 0,
+                lost_video_frames: 0,
+                demux_discontinuities: 0,
+                demux_corrupted: 0,
                 error: self.error.clone(),
             };
         }
@@ -295,6 +339,9 @@ impl VlcPlayer {
         let has_video = unsafe {
             (functions.get_size)(self.player, 0, &mut width, &mut height) == 0 && width > 0 && height > 0
         };
+        let mut media_stats = VlcMediaStats::default();
+        let media = unsafe { (functions.get_media)(self.player) };
+        let stats_available = !media.is_null() && unsafe { (functions.get_media_stats)(media, &mut media_stats) != 0 };
         PlaybackState {
             ready: true,
             playing: native_state == 3,
@@ -305,6 +352,12 @@ impl VlcPlayer {
             time_ms,
             video_width: width,
             video_height: height,
+            stats_available,
+            decoded_video_frames: media_stats.decoded_video,
+            displayed_video_frames: media_stats.displayed_pictures,
+            lost_video_frames: media_stats.lost_pictures,
+            demux_discontinuities: media_stats.demux_discontinuity,
+            demux_corrupted: media_stats.demux_corrupted,
             error: dynamic_error,
         }
     }

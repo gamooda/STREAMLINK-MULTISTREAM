@@ -545,7 +545,7 @@ fn collect_system_stats(state: &AppState) -> Result<(), String> {
             format!("{platform}/{}", backend::channel_name(url))
         }).unwrap_or_else(|| "none".to_string());
         backend::write_log(&state.app_dir, &format!(
-            "DIAGNOSTICS app_cpu={:.1}% app_ram={}MB processes={} main_cpu={:.1}% main_ram={}MB webview2_processes={} webview2_cpu={:.1}% webview2_ram={}MB streamlink_running={} streamlink_cpu={:.1}% streamlink_ram={}MB cores={} channel={} quality={} vlc_state={} vlc_time_ms={} video={}x{} playing={} paused={} has_time={} error={}",
+            "DIAGNOSTICS app_cpu={:.1}% app_ram={}MB processes={} main_cpu={:.1}% main_ram={}MB webview2_processes={} webview2_cpu={:.1}% webview2_ram={}MB streamlink_running={} streamlink_cpu={:.1}% streamlink_ram={}MB cores={} channel={} quality={} vlc_state={} vlc_time_ms={} video={}x{} playing={} paused={} has_time={} vlc_stats={} decoded_frames={} displayed_frames={} lost_frames={} demux_discontinuities={} demux_corrupted={} error={}",
             stats.app_cpu_percent,
             stats.app_ram_mb,
             stats.process_count,
@@ -567,6 +567,12 @@ fn collect_system_stats(state: &AppState) -> Result<(), String> {
             playback.playing,
             playback.paused,
             playback.has_time,
+            playback.stats_available,
+            playback.decoded_video_frames,
+            playback.displayed_video_frames,
+            playback.lost_video_frames,
+            playback.demux_discontinuities,
+            playback.demux_corrupted,
             playback.error.as_deref().unwrap_or("none")
         ));
         for detail in process_details {
@@ -802,7 +808,7 @@ fn initialize_app_state() -> Result<AppState, String> {
 
 fn main() {
     install_panic_logger();
-    startup_log("Application process started");
+    startup_log(&format!("Application process started pid={}", std::process::id()));
     if std::env::args().any(|argument| argument == "--smoke-test") {
         std::process::exit(smoke_test());
     }
