@@ -78,6 +78,8 @@ function updateInfo(info) {
   $("overlay-name").textContent = info.name || "";
   $("overlay-platform").textContent = info.platform || "";
   $("overlay-category").textContent = info.category ? "• " + info.category : "";
+  $("overlay-timer").textContent = info.liveDuration ? "• " + info.liveDuration : "";
+  $("overlay-timer").style.display = info.liveDuration ? "" : "none";
   $("overlay-separator").style.display = info.platform ? "" : "none";
   $("overlay-live").style.display = info.isLive ? "inline-flex" : "none";
   $("overlay-live").disabled = !info.isLive;

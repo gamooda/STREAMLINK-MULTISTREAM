@@ -15,6 +15,7 @@ body { background: transparent !important; }
 .overlay-title { overflow: hidden; color: #fff; font-size: 18px; line-height: 1.35; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .overlay-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; overflow: hidden; color: rgba(255,255,255,.78); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 #overlay-category { overflow: hidden; color: #c6a5ff; text-overflow: ellipsis; }
+#overlay-timer { flex: 0 0 auto; color: #9bd6a7; font-variant-numeric: tabular-nums; }
 .overlay-live { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; margin-top: 2px; padding: 6px 9px; color: #fff; background: rgba(221,38,38,.88); border: 0; border-radius: 4px; font-size: 10px; font-weight: 800; letter-spacing: .8px; text-shadow: none; cursor: pointer; }
 .overlay-live:hover:not(:disabled) { background: #ed3030; }
 .overlay-live:disabled { opacity: .45; cursor: default; }

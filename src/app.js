@@ -162,6 +162,7 @@ function formatLiveDuration(startedAt, key) {
 function renderLiveTimers() {
   for (const [url, item] of channelCards) updateChannelCard(url);
   for (const name of nasralCards.keys()) updateNasralCard(name);
+  updatePlayerOverlayInfo();
 }
 
 function channelName(url) {
@@ -557,6 +558,7 @@ function updatePlayerOverlayInfo() {
     name: meta.name || channelName(activeUrl),
     title: meta.title || "",
     category: meta.category || "",
+    liveDuration: meta.isLive ? formatLiveDuration(meta.liveStartedAt, activeUrl) : "",
     platform: meta.platform || platformName(activeUrl),
     isLive: !!meta.isLive
   }).catch(() => {});
