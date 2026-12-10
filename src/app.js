@@ -997,6 +997,13 @@ $("sidebar-toggle").addEventListener("click", () => {
   $("sidebar-toggle").innerHTML = icon(document.body.classList.contains("sidebar-collapsed") ? svgPaths.chevronRight : svgPaths.chevronLeft);
   queueVideoBounds();
 });
+$("nasral-panel").addEventListener("transitionend", event => {
+  if (event.target !== $("nasral-panel") || event.propertyName !== "max-height") return;
+  if (nasralExpanded) {
+    $("nasral-panel").style.maxHeight = "none";
+    $("nasral-panel").style.overflow = "visible";
+  }
+});
 $("nasral-toggle").addEventListener("click", async () => {
   nasralExpanded = !nasralExpanded;
   const section = $("event-section");
@@ -1006,6 +1013,7 @@ $("nasral-toggle").addEventListener("click", async () => {
   section.classList.remove("reveal");
   $("nasral-toggle").querySelector(".event-chevron").style.transform = nasralExpanded ? "rotate(180deg)" : "";
   if (nasralExpanded) {
+    panel.style.overflow = "hidden";
     if (!nasral.length) {
       try {
         nasral = await invoke("get_nasral");
@@ -1019,6 +1027,9 @@ $("nasral-toggle").addEventListener("click", async () => {
     requestAnimationFrame(() => { panel.style.maxHeight = panel.scrollHeight + "px"; });
     window.setTimeout(() => section.classList.remove("reveal"), Math.max(500, nasralCards.size * 35 + 400));
   } else {
+    panel.style.overflow = "hidden";
+    panel.style.maxHeight = panel.scrollHeight + "px";
+    void panel.offsetHeight;
     panel.style.maxHeight = "0px";
   }
 });
