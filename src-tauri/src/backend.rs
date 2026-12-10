@@ -75,6 +75,7 @@ pub struct ChannelMeta {
     pub title: String,
     pub category: String,
     pub live_started_at: Option<String>,
+    pub viewer_count: Option<u64>,
     pub is_live: bool,
     pub status_known: bool,
     pub supported: bool,
@@ -255,13 +256,14 @@ pub async fn refresh_channel(client: &Client, app_dir: &Path, url: &str, allow_s
     if !meta.is_live {
         meta.title.clear();
         meta.category.clear();
+        meta.viewer_count = None;
     }
     meta
 }
 
 async fn refresh_twitch(client: &Client, meta: &mut ChannelMeta) {
     let escaped = meta.name.replace('\\', "\\\\").replace('"', "\\\"");
-    let query = format!("query {{ user(login: \"{escaped}\") {{ profileImageURL(width: 70) stream {{ title createdAt game {{ name }} }} }} }}");
+    let query = format!("query {{ user(login: \"{escaped}\") {{ profileImageURL(width: 70) stream {{ title createdAt viewersCount game {{ name }} }} }} }}");
     let result = client
         .post("https://gql.twitch.tv/gql")
         .header(CONTENT_TYPE, "application/json")
@@ -281,6 +283,7 @@ async fn refresh_twitch(client: &Client, meta: &mut ChannelMeta) {
                     meta.is_live = stream.is_object() && !stream.is_null();
                     meta.title = value_string(stream, &["title"]).unwrap_or_default();
                     meta.live_started_at = value_string(stream, &["createdAt", "created_at"]);
+                    meta.viewer_count = value_u64(stream, &["viewersCount", "viewerCount", "viewer_count"]);
                     meta.category = stream.pointer("/game/name").and_then(Value::as_str).unwrap_or_default().to_string();
                 }
             }
@@ -382,7 +385,9 @@ async fn refresh_kick(client: &Client, app_dir: &Path, meta: &mut ChannelMeta) {
             meta.status_known = true;
             meta.is_live = live_flag.unwrap_or_else(|| livestream.is_object() && !livestream.is_null());
             meta.title = value_string(livestream, &["session_title", "title"]).unwrap_or_default();
-            meta.live_started_at = value_string(livestream, &["created_at", "started_at", "start_time"]);
+            meta.live_started_at = value_string(livestream, &["started_at", "start_time", "created_at"])
+                .map(|value| normalize_kick_timestamp(&value));
+            meta.viewer_count = value_u64(livestream, &["viewer_count", "viewersCount", "viewerCount", "viewers"]);
             meta.category = livestream.pointer("/categories/0/name")
                 .and_then(Value::as_str)
                 .or_else(|| livestream.pointer("/category/name").and_then(Value::as_str))
@@ -688,6 +693,34 @@ fn find_kick_avatar(value: &Value) -> Option<String> {
             if let Some(url) = find_kick_avatar(child) {
                 return Some(url);
             }
+        }
+    }
+    None
+}
+
+fn normalize_kick_timestamp(raw: &str) -> String {
+    let mut value = raw.trim().to_string();
+    let time_start = value.find('T').or_else(|| value.find(' ')).map(|index| index + 1);
+    if let Some(index) = time_start {
+        let time = &value[index..];
+        let has_timezone = time.ends_with('Z') || time.ends_with('z') || time.contains('+') || time.rfind('-').is_some();
+        if !has_timezone && time.contains(':') {
+            value = value.replace(' ', "T");
+            value.push('Z');
+        }
+    }
+    value
+}
+
+fn value_u64(value: &Value, keys: &[&str]) -> Option<u64> {
+    for key in keys {
+        let Some(candidate) = value.get(*key) else { continue; };
+        if let Some(number) = candidate.as_u64() { return Some(number); }
+        if let Some(number) = candidate.as_i64() {
+            if number >= 0 { return Some(number as u64); }
+        }
+        if let Some(number) = candidate.as_str().and_then(|text| text.parse::<u64>().ok()) {
+            return Some(number);
         }
     }
     None

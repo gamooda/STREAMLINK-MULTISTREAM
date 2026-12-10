@@ -146,6 +146,9 @@ fn preserve_previous_metadata(current: &mut ChannelMeta, previous: Option<&Chann
     if current.is_live && current.live_started_at.is_none() {
         current.live_started_at = previous.live_started_at.clone();
     }
+    if current.is_live && current.viewer_count.is_none() {
+        current.viewer_count = previous.viewer_count;
+    }
     if current.avatar_url.is_empty() {
         current.avatar_url = previous.avatar_url.clone();
     }

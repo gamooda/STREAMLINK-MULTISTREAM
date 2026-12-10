@@ -8,6 +8,9 @@ let leaveTimer = 0;
 let currentVolume = 80;
 let wasPaused = false;
 let pauseFadeTimer = 0;
+let currentChatUrl = "";
+let overlayNotificationTimer = 0;
+let overlayNotificationUrl = "";
 const playerIcons = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M7 4.8a1 1 0 0 1 1.5-.86l11 7.2a1 1 0 0 1 0 1.72l-11 7.2A1 1 0 0 1 7 19.2z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M6 5.5A1.5 1.5 0 0 1 7.5 4h2A1.5 1.5 0 0 1 11 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2A1.5 1.5 0 0 1 6 18.5zM14 5.5A1.5 1.5 0 0 1 15.5 4h2A1.5 1.5 0 0 1 19 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
@@ -74,6 +77,12 @@ function hideControls() {
 }
 function updateInfo(info) {
   if (!info) return;
+  currentChatUrl = info.chatUrl || "";
+  $("overlay-chat").style.display = currentChatUrl ? "grid" : "none";
+  const viewerCount = Number(info.viewerCount);
+  $("overlay-viewers").textContent = info.viewerCount != null && Number.isFinite(viewerCount) && viewerCount >= 0
+    ? "• " + new Intl.NumberFormat("ru-RU").format(viewerCount) + " зр."
+    : "";
   $("overlay-title").textContent = info.title || info.name || "Без названия";
   $("overlay-name").textContent = info.name || "";
   $("overlay-platform").textContent = info.platform || "";
@@ -132,6 +141,12 @@ $("overlay-play").addEventListener("click", event => {
   emit("player-overlay-toggle-pause").catch(() => {});
   showControls();
 });
+$("overlay-chat").addEventListener("click", async event => {
+  event.stopPropagation();
+  if (!currentChatUrl) return;
+  try { await invoke("open_external", {url:currentChatUrl}); } catch {}
+  showControls();
+});
 $("overlay-fullscreen").addEventListener("click", event => {
   event.stopPropagation();
   emit("player-overlay-toggle-fullscreen").catch(() => {});
@@ -160,6 +175,34 @@ $("overlay-quality").addEventListener("change", async event => {
   } catch {}
   showControls();
 });
+function hideOverlayNotification() {
+  $("overlay-notification").classList.remove("visible");
+  if (overlayNotificationTimer) clearTimeout(overlayNotificationTimer);
+  overlayNotificationTimer = 0;
+  overlayNotificationUrl = "";
+}
+function showOverlayNotification(payload) {
+  if (!payload || !payload.url) return;
+  overlayNotificationUrl = payload.url;
+  $("overlay-notification-name").textContent = payload.name || "Стример";
+  $("overlay-notification-platform").textContent = payload.platform || "Прямой эфир начался";
+  $("overlay-notification").classList.remove("visible");
+  void $("overlay-notification").offsetWidth;
+  $("overlay-notification").classList.add("visible");
+  if (overlayNotificationTimer) clearTimeout(overlayNotificationTimer);
+  overlayNotificationTimer = setTimeout(hideOverlayNotification, 10000);
+}
+$("overlay-notification-connect").addEventListener("click", event => {
+  event.stopPropagation();
+  const url = overlayNotificationUrl;
+  hideOverlayNotification();
+  if (url) emit("player-overlay-connect-notification", {url}).catch(() => {});
+});
+$("overlay-notification-close").addEventListener("click", event => {
+  event.stopPropagation();
+  hideOverlayNotification();
+});
+listen("stream-notification", event => showOverlayNotification(event.payload));
 listen("player-overlay-info", event => updateInfo(event.payload));
 listen("player-overlay-pause-state", event => setPaused(!!event.payload.paused));
 listen("player-overlay-fullscreen-state", event => setFullscreen(!!event.payload.fullscreen));

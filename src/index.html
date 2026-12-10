@@ -47,7 +47,16 @@
         <div id="channel-list" class="channel-list"></div>
         <div id="sidebar-empty" class="empty-hint">Добавьте канал, чтобы начать просмотр</div>
       </div>
-      <div id="nasral-toast" role="status" aria-live="polite"></div>
+      <div id="stream-notification" class="stream-notification" role="status" aria-live="polite">
+        <div class="notification-copy">
+          <span class="notification-kicker">НОВЫЙ ЭФИР</span>
+          <strong id="notification-name" class="notification-name"></strong>
+          <span id="notification-platform" class="notification-platform"></span>
+        </div>
+        <button id="notification-connect" class="notification-connect" type="button">Подключиться</button>
+        <button id="notification-close" class="notification-close" type="button" aria-label="Закрыть">×</button>
+        <span class="notification-progress"></span>
+      </div>
       <div class="sidebar-footer">
         <button id="add-channel" class="add-channel-button">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>

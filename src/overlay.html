@@ -9,10 +9,20 @@
 </head>
 <body>
 <div id="overlay-root" class="overlay-root">
+  <div id="overlay-notification" class="overlay-notification" role="status" aria-live="polite">
+    <div class="overlay-notification-copy">
+      <span class="overlay-notification-kicker">НОВЫЙ ЭФИР</span>
+      <strong id="overlay-notification-name"></strong>
+      <span id="overlay-notification-platform"></span>
+    </div>
+    <button id="overlay-notification-connect" type="button">Подключиться</button>
+    <button id="overlay-notification-close" type="button" aria-label="Закрыть">×</button>
+    <span class="overlay-notification-progress"></span>
+  </div>
   <header class="overlay-top">
     <div class="overlay-copy">
       <div id="overlay-title" class="overlay-title">Подключение к потоку…</div>
-      <div class="overlay-meta"><span id="overlay-name"></span><span id="overlay-separator">•</span><span id="overlay-platform"></span><span id="overlay-category"></span><span id="overlay-timer"></span></div>
+      <div class="overlay-meta"><span id="overlay-name"></span><span id="overlay-separator">•</span><span id="overlay-platform"></span><span id="overlay-category"></span><span id="overlay-timer"></span><span id="overlay-viewers"></span></div>
     </div>
     <button id="overlay-live" class="overlay-live" type="button" title="Перейти к ближайшему доступному сегменту эфира"><span></span>LIVE</button>
   </header>
@@ -27,7 +37,10 @@
         <option value="best">best</option><option value="1080p60">1080p60</option><option value="720p60">720p60</option><option value="480p30">480p30</option><option value="360p30">360p30</option><option value="160p30">160p30</option><option value="audio_only">audio only</option>
       </select>
     </div>
-    <button id="overlay-fullscreen" class="overlay-button" aria-label="Полный экран"><span id="overlay-fullscreen-icon" class="player-icon icon-fullscreen"></span></button>
+    <div class="overlay-right-controls">
+      <button id="overlay-chat" class="overlay-button" aria-label="Открыть чат в браузере" title="Открыть чат в браузере"><span class="player-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2z"/><path d="M8 8h8M8 11h5"/></svg></span></button>
+      <button id="overlay-fullscreen" class="overlay-button" aria-label="Полный экран"><span id="overlay-fullscreen-icon" class="player-icon icon-fullscreen"></span></button>
+    </div>
   </footer>
 </div>
 <script src="overlay.js"></script>
