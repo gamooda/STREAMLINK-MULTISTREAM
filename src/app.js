@@ -543,6 +543,7 @@ function hideVideoMessage() {
 
 function setControlsEnabled(enabled) {
   playbackReady = enabled;
+  renderLiveTimers();
   queueVideoBounds();
 }
 
@@ -909,6 +910,7 @@ listen("player-overlay-go-live", async () => {
   playbackReady = false;
   renderLiveTimers();
   setVideoMessage("Переход к LIVE…", channelName(activeUrl));
+  window.__TAURI__.event.emit("player-overlay-live-status", {state:"loading"}).catch(() => {});
   try {
     await invoke("go_live");
     if (requestId !== playbackRequestId) return;
@@ -929,17 +931,21 @@ listen("player-overlay-go-live", async () => {
         playbackTimer = 0;
         playbackReady = true;
         renderLiveTimers();
+        window.__TAURI__.event.emit("player-overlay-live-status", {state:"ready"}).catch(() => {});
         hideVideoMessage();
       } else if (Date.now() - startedAt > 45000) {
         clearInterval(playbackTimer);
         playbackTimer = 0;
         setVideoMessage("Не удалось перейти к LIVE", "Поток не начал воспроизведение");
+        playbackReady = true;
+        window.__TAURI__.event.emit("player-overlay-live-status", {state:"error"}).catch(() => {});
       }
     }, 300);
   } catch (error) {
     if (requestId !== playbackRequestId) return;
     playbackReady = true;
     renderLiveTimers();
+    window.__TAURI__.event.emit("player-overlay-live-status", {state:"error"}).catch(() => {});
     setVideoMessage("Ошибка перехода к LIVE", String(error));
   }
 });

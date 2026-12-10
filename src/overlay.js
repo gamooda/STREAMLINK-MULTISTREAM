@@ -82,6 +82,9 @@ function updateInfo(info) {
   $("overlay-live").style.display = info.isLive ? "inline-flex" : "none";
   $("overlay-live").disabled = !info.isLive;
   $("overlay-live").title = "Перейти к ближайшему доступному сегменту эфира";
+  $("overlay-live").disabled = !info.isLive;
+  $("overlay-live").lastChild.textContent = "LIVE";
+  $("overlay-live").classList.remove("busy");
 }
 $("overlay-root").addEventListener("pointermove", showControls);
 $("overlay-root").addEventListener("pointerenter", showControls);
@@ -106,12 +109,13 @@ $("overlay-live").addEventListener("click", async event => {
   const button = $("overlay-live");
   if (button.disabled) return;
   button.disabled = true;
-  button.dataset.label = button.textContent;
+  button.classList.add("busy");
   button.lastChild.textContent = "ПЕРЕХОД…";
   try {
     await emit("player-overlay-go-live");
   } catch {
     button.disabled = false;
+    button.classList.remove("busy");
     button.lastChild.textContent = "LIVE";
   }
   showControls();
@@ -158,6 +162,19 @@ listen("player-overlay-info", event => updateInfo(event.payload));
 listen("player-overlay-pause-state", event => setPaused(!!event.payload.paused));
 listen("player-overlay-fullscreen-state", event => setFullscreen(!!event.payload.fullscreen));
 listen("player-overlay-quality-state", event => { $("overlay-quality").value = event.payload; });
+listen("player-overlay-live-status", event => {
+  const button = $("overlay-live");
+  const state = event.payload?.state;
+  if (state === "loading") {
+    button.disabled = true;
+    button.classList.add("busy");
+    button.lastChild.textContent = "ПЕРЕХОД…";
+  } else {
+    button.disabled = false;
+    button.classList.remove("busy");
+    button.lastChild.textContent = "LIVE";
+  }
+});
 setPaused(false);
 setFullscreen(false);
 setVolumeIcon(80);
