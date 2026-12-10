@@ -430,6 +430,10 @@ fn capture_last_frame(state: State<'_, AppState>) -> Result<Option<String>, Stri
     fs::create_dir_all(parent).map_err(|error| format!("Не удалось создать папку снимков: {error}"))?;
     {
         let player = lock(&state.player)?;
+        let playback = player.state(state.audio_only.load(Ordering::Acquire));
+        if !playback.has_video || playback.displayed_video_frames <= 0 {
+            return read_last_frame(&path);
+        }
         if let Err(error) = player.take_snapshot(&path) {
             backend::write_log(&state.app_dir, &format!("Snapshot: capture failed for {url}: {error}"));
             return read_last_frame(&path);
