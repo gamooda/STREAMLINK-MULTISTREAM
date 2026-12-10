@@ -161,7 +161,7 @@ function channelName(url) {
 function setMeta(meta) {
   if (!meta || !meta.url) return;
   if (!meta.isLive) liveObservedAt.delete(meta.url);
-  else if (!liveObservedAt.has(meta.url) && meta.liveStartedAt) {
+  else if (meta.liveStartedAt) {
     const started = Date.parse(meta.liveStartedAt);
     if (Number.isFinite(started)) liveObservedAt.set(meta.url, started);
   }
