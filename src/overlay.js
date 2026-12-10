@@ -231,14 +231,34 @@ Promise.all([invoke("get_global_quality"), invoke("get_volume")]).then(([quality
 document.addEventListener("contextmenu", event => event.preventDefault());
 emit("player-overlay-ready").catch(() => {});
 
-listen("player-overlay-snapshot", event => {
-  const dataUrl = event.payload?.dataUrl || "";
+let snapshotRequestId = 0;
+listen("player-overlay-snapshot", async event => {
+  const requestId = ++snapshotRequestId;
+  const url = event.payload?.url || "";
   const layer = $("overlay-snapshot");
   const image = $("overlay-snapshot-image");
-  if (!dataUrl) {
+  if (!url) {
     layer.classList.remove("visible");
+    image.removeAttribute("src");
     return;
   }
-  image.src = dataUrl;
-  layer.classList.add("visible");
+  try {
+    const dataUrl = await invoke("get_last_frame", {url});
+    if (requestId !== snapshotRequestId) return;
+    if (!dataUrl) {
+      layer.classList.remove("visible");
+      image.removeAttribute("src");
+      return;
+    }
+    image.onload = () => {
+      if (requestId === snapshotRequestId) layer.classList.add("visible");
+    };
+    image.onerror = () => {
+      if (requestId === snapshotRequestId) layer.classList.remove("visible");
+    };
+    image.src = dataUrl;
+    if (image.complete && image.naturalWidth > 0) layer.classList.add("visible");
+  } catch {
+    if (requestId === snapshotRequestId) layer.classList.remove("visible");
+  }
 });
