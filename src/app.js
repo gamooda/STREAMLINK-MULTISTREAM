@@ -116,6 +116,19 @@ async function startBestLiveStream(urls) {
 
 function getMeta(url) {
   return metadata.get(url) || {
+    name: channelName(url),
+    url,
+    platform: platformName(url),
+    avatarData: null,
+    avatarUrl: "",
+    title: "",
+    category: "",
+    isLive: false,
+    statusKnown: false,
+    supported: platformSupported(url)
+  };
+}
+
 function formatLiveDuration(startedAt, key) {
   if (!liveObservedAt.has(key) && startedAt) {
     const parsed = Date.parse(startedAt);
@@ -134,19 +147,6 @@ function formatLiveDuration(startedAt, key) {
 function renderLiveTimers() {
   for (const [url, item] of channelCards) updateChannelCard(url);
   for (const name of nasralCards.keys()) updateNasralCard(name);
-}
-
-    name: channelName(url),
-    url,
-    platform: platformName(url),
-    avatarData: null,
-    avatarUrl: "",
-    title: "",
-    category: "",
-    isLive: false,
-    statusKnown: false,
-    supported: platformSupported(url)
-  };
 }
 
 function channelName(url) {
