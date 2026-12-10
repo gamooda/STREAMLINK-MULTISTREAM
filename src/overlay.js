@@ -11,6 +11,7 @@ let pauseFadeTimer = 0;
 let currentChatUrl = "";
 let overlayNotificationTimer = 0;
 let overlayNotificationUrl = "";
+let currentQuality = "best";
 const playerIcons = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M7 4.8a1 1 0 0 1 1.5-.86l11 7.2a1 1 0 0 1 0 1.72l-11 7.2A1 1 0 0 1 7 19.2z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M6 5.5A1.5 1.5 0 0 1 7.5 4h2A1.5 1.5 0 0 1 11 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2A1.5 1.5 0 0 1 6 18.5zM14 5.5A1.5 1.5 0 0 1 15.5 4h2A1.5 1.5 0 0 1 19 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-2a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
@@ -165,16 +166,44 @@ $("overlay-volume").addEventListener("input", event => {
   applyVolume(Number(event.target.value));
   showControls();
 });
-$("overlay-quality").addEventListener("pointerdown", event => event.stopPropagation());
-$("overlay-quality").addEventListener("click", event => event.stopPropagation());
-$("overlay-quality").addEventListener("change", async event => {
+function updateQualityMenu(quality) {
+  currentQuality = quality || "best";
+  for (const option of document.querySelectorAll(".overlay-quality-option")) {
+    const selected = option.dataset.quality === currentQuality;
+    option.classList.toggle("selected", selected);
+    option.setAttribute("aria-checked", String(selected));
+  }
+}
+function closeQualityMenu() {
+  $("overlay-quality-menu").classList.remove("visible");
+  $("overlay-settings-button").setAttribute("aria-expanded", "false");
+}
+$("overlay-settings-button").addEventListener("click", event => {
   event.stopPropagation();
-  const quality = event.target.value;
+  const menu = $("overlay-quality-menu");
+  const opening = !menu.classList.contains("visible");
+  menu.classList.toggle("visible", opening);
+  $("overlay-settings-button").setAttribute("aria-expanded", String(opening));
+  showControls();
+});
+$("overlay-quality-menu").addEventListener("click", async event => {
+  event.stopPropagation();
+  const option = event.target.closest("[data-quality]");
+  if (!option) return;
+  const quality = option.dataset.quality;
+  updateQualityMenu(quality);
+  closeQualityMenu();
   try {
     await invoke("set_global_quality", {quality});
     emit("player-overlay-quality-changed", quality).catch(() => {});
   } catch {}
   showControls();
+});
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest(".overlay-settings")) closeQualityMenu();
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeQualityMenu();
 });
 function hideOverlayNotification() {
   $("overlay-notification").classList.remove("visible");
@@ -207,7 +236,7 @@ listen("stream-notification", event => showOverlayNotification(event.payload));
 listen("player-overlay-info", event => updateInfo(event.payload));
 listen("player-overlay-pause-state", event => setPaused(!!event.payload.paused));
 listen("player-overlay-fullscreen-state", event => setFullscreen(!!event.payload.fullscreen));
-listen("player-overlay-quality-state", event => { $("overlay-quality").value = event.payload; });
+listen("player-overlay-quality-state", event => updateQualityMenu(event.payload));
 listen("player-overlay-live-status", event => {
   const button = $("overlay-live");
   const state = event.payload?.state;
@@ -225,7 +254,7 @@ setPaused(false);
 setFullscreen(false);
 setVolumeIcon(80);
 Promise.all([invoke("get_global_quality"), invoke("get_volume")]).then(([quality, volume]) => {
-  $("overlay-quality").value = quality;
+  updateQualityMenu(quality);
   updateVolume(volume);
 }).catch(() => {});
 document.addEventListener("contextmenu", event => event.preventDefault());
