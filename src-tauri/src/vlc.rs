@@ -341,7 +341,13 @@ impl VlcPlayer {
         };
         let mut media_stats = VlcMediaStats::default();
         let media = unsafe { (functions.get_media)(self.player) };
-        let stats_available = !media.is_null() && unsafe { (functions.get_media_stats)(media, &mut media_stats) != 0 };
+        let stats_available = if media.is_null() {
+            false
+        } else {
+            let available = unsafe { (functions.get_media_stats)(media, &mut media_stats) != 0 };
+            unsafe { (functions.release_media)(media) };
+            available
+        };
         PlaybackState {
             ready: true,
             playing: native_state == 3,
